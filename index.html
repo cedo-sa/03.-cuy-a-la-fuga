@@ -17,6 +17,10 @@
   #stam { bottom: 18px; left: 50%; transform: translateX(-50%); width: 180px; height: 12px; border-radius: 8px; background: #0005; border: 2px solid #fff8; overflow: hidden; }
   #stam i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #7bd94a, #ffe14d); }
   #msg { top: 30%; left: 50%; transform: translate(-50%, -50%); font-size: 34px; font-weight: 900; color: #ffe14d; opacity: 0; transition: opacity .3s; text-align: center; width: 90%; }
+  #lives { top: 46px; left: 14px; font-size: 24px; letter-spacing: 2px; }
+  .bubble { position: fixed; z-index: 2; pointer-events: none; background: #fff; color: #2b1a10; font-weight: 900; font-size: 18px; padding: 6px 12px;
+    border-radius: 14px; transform: translate(-50%, -100%); white-space: nowrap; box-shadow: 0 3px 0 #0004; }
+  .bubble::after { content: ''; position: absolute; left: 50%; bottom: -9px; margin-left: -8px; border: 8px solid transparent; border-top-color: #fff; border-bottom: 0; }
   .pop { position: fixed; z-index: 2; pointer-events: none; font-weight: 900; font-size: 22px; text-shadow: 0 2px 0 #000a; transform: translate(-50%, -50%); white-space: nowrap; }
   .screen { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
     background: radial-gradient(circle, #0000 0%, #0009 80%); text-align: center; padding: 20px; transition: opacity .3s; }
@@ -45,6 +49,7 @@
 <div id="time" class="hud">0:00</div>
 <div id="score" class="hud">0</div>
 <div id="best" class="hud">RÉCORD 0</div>
+<div id="lives" class="hud">❤️❤️❤️</div>
 <div id="combo" class="hud"></div>
 <div id="msg" class="hud"></div>
 <div id="stam" class="hud"><i></i></div>
@@ -57,7 +62,7 @@
   <div class="title">CUY<br>A LA FUGA</div>
   <div class="sub">¡Hoy toca cuy al horno! Escapa de la abuela, haz todo el desastre que puedas y come lechugas.</div>
   <button class="big" id="playBtn">¡CORRE!</button>
-  <div class="keys">⬆⬇⬅➡ / WASD mover · ESPACIO saltar · SHIFT correr<br>Escóndete bajo las mesas: tú cabes, la abuela no.</div>
+  <div class="keys">⬆⬇⬅➡ / WASD mover · ESPACIO saltar · SHIFT correr<br>Escóndete bajo las mesas: tú cabes, la abuela no.<br>Tienes 3 vidas ❤️ · Toma agua del plato 💧 para recuperarte · ¡Cuidado con el perro! 🐶</div>
 </div>
 <div id="over" class="screen hidden">
   <div class="title" id="overTitle">¡TE ATRAPARON!</div>
@@ -79,6 +84,11 @@ const ABUELA_V0 = 3.4, ABUELA_VMAX = 6.3; // la abuela acelera con el tiempo
 const ABUELA_RAMP = 90;        // segundos hasta su velocidad máxima
 const TIA_AT = 45;             // a los cuántos segundos llega la tía
 const REACH = 1.35;            // alcance de la escoba
+const VIDAS = 3;               // golpes que aguanta el cuy
+const INVULNERABLE = 2;        // segundos sin recibir daño después de un golpe
+const AGUA_RECARGA = 18;       // segundos que tarda en llenarse otra vez el plato de agua
+const PERRO_AT = 20;           // a los cuántos segundos sueltan al perro
+const PERRO_V = 6.0;           // velocidad máxima del perro
 
 // =====================================================================
 //  ESCENA, CÁMARA Y LUCES
@@ -121,6 +131,52 @@ function canvasTex(w, h, draw, rep) {
   if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); }
   return t;
 }
+// --- herramientas para que los personajes se vean más naturales ---
+const UP = new THREE.Vector3(0, 1, 0);
+// "hueso": una cápsula que va del punto a al punto b (brazos, piernas, patas)
+function limb(a, b, r, color) {
+  const A = new THREE.Vector3(...a), d = new THREE.Vector3(...b).sub(A), len = d.length();
+  const m = mesh(new THREE.CapsuleGeometry(r, Math.max(0.001, len), 4, 10), color);
+  m.position.copy(A).addScaledVector(d, 0.5);
+  m.quaternion.setFromUnitVectors(UP, d.normalize());
+  return m;
+}
+// figura de torno: gira un perfil [radio, altura] alrededor del eje vertical (faldas, sombreros, botellas)
+function lathe(pts, color, segs = 24, opt) {
+  return mesh(new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), segs), color, opt);
+}
+// pliegues verticales en una figura de torno (para la pollera)
+function pleat(m, amount, freq) {
+  const p = m.geometry.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), k = 1 + Math.sin(Math.atan2(z, x) * freq) * amount;
+    p.setX(i, x * k); p.setZ(i, z * k);
+  }
+  m.geometry.computeVertexNormals();
+  return m;
+}
+// pelitos dibujados con rayitas
+function furStrokes(c, w, h, colors, n, len) {
+  for (let i = 0; i < n; i++) {
+    const x = Math.random() * w, y = Math.random() * h;
+    c.strokeStyle = colors[Math.random() * colors.length | 0];
+    c.globalAlpha = 0.2 + Math.random() * 0.35; c.lineWidth = 1 + Math.random();
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + (Math.random() - 0.5) * 3, y + len * (0.5 + Math.random())); c.stroke();
+  }
+  c.globalAlpha = 1;
+}
+const blob = (c, x, y, rx, ry, col) => { c.fillStyle = col; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fill(); };
+// relieve de pelo (gris) que se usa como "bumpMap": hace que la luz marque los pelitos
+const furBump = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#808080'; c.fillRect(0, 0, w, h); furStrokes(c, w, h, ['#000', '#fff'], 6000, 6); });
+const woodTex = canvasTex(64, 256, (c, w, h) => {
+  c.fillStyle = '#c9a27a'; c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 40; i++) { c.strokeStyle = Math.random() < 0.5 ? '#8a6040' : '#e0c09a'; c.globalAlpha = 0.4; c.lineWidth = 1 + Math.random() * 2;
+    const x = Math.random() * w; c.beginPath(); c.moveTo(x, 0); c.bezierCurveTo(x + 6, h * 0.3, x - 6, h * 0.6, x + 3, h); c.stroke(); }
+  c.globalAlpha = 1;
+});
+const woodMats = {};
+const wood = col => woodMats[col] || (woodMats[col] = new THREE.MeshStandardMaterial({ map: woodTex, color: col, roughness: 0.8 }));
+const pick = a => a[Math.random() * a.length | 0];
 
 // =====================================================================
 //  LA COCINA
@@ -151,8 +207,9 @@ for (const [x, z, ry] of [[0, -AR - 0.5, 0], [-AR - 0.5, 0, Math.PI / 2], [AR + 
   w.position.set(x, 3, z); w.rotation.y = ry; w.receiveShadow = true; scene.add(w);
 }
 
-// Obstáculos: 'table' = el cuy pasa por debajo; 'solid' = bloquea a todos. top = altura de la superficie.
+// Obstáculos: 'table' = el cuy pasa por debajo; 'solid' y 'chair' = bloquean a todos. top = altura de la superficie.
 const OBST = [];
+const comensales = [];   // la gente sentada a la mesa
 function addTable(x, z, hw, hd, color = '#8b5a2b') {
   const top = 0.95, g = new THREE.Group();
   const board = mesh(new THREE.BoxGeometry(hw * 2, 0.12, hd * 2), color); board.position.y = top - 0.06; g.add(board);
@@ -163,6 +220,31 @@ function addTable(x, z, hw, hd, color = '#8b5a2b') {
   }
   g.position.set(x, 0, z); scene.add(g);
   OBST.push({ x, z, hw, hd, top, type: 'table' });
+  // sillas alrededor: [desplazamiento a lo largo del borde, dirección hacia afuera x, z]
+  const seats = [];
+  const perSide = hw >= 1.4 ? 2 : 1;
+  for (const s of [-1, 1]) for (let i = 0; i < perSide; i++) seats.push([perSide === 1 ? 0 : (i ? 1 : -1) * hw * 0.5, 0, s]);
+  for (const s of [-1, 1]) if (Math.random() < 0.6) seats.push([0, s, 0]);
+  let diners = 0;
+  for (const [along, nx, nz] of seats) {
+    const fallen = Math.random() < 0.15;                       // algunas están tumbadas en el piso
+    const withDiner = !fallen && diners < 2 && Math.random() < 0.45;
+    const push = withDiner ? 0.2 + Math.random() * 0.1 : 0.2 + Math.random() * 0.6;   // qué tan lejos de la mesa
+    const edge = nx ? hw : hd;
+    const cx = x + nx * (edge + push) + (nz ? along : 0) + (Math.random() - 0.5) * 0.2;
+    const cz = z + nz * (edge + push) + (nx ? along : 0) + (Math.random() - 0.5) * 0.2;
+    const face = Math.atan2(-nx, -nz) + (Math.random() - 0.5) * (withDiner ? 0.3 : 1.2);   // mira a la mesa, más o menos
+    const chair = makeSilla(pick(['#8b5a2b', '#a0522d', '#6b4423', '#b07040']));
+    chair.position.set(cx, 0, cz); chair.rotation.set(0, face, 0, 'YXZ');
+    if (fallen) { chair.rotation.x = -Math.PI / 2; chair.position.y = 0.26; scene.add(chair); continue; }
+    scene.add(chair);
+    if (withDiner) {
+      diners++;
+      const c = makeComensal(); c.position.copy(chair.position); c.rotation.y = face; scene.add(c);
+      comensales.push({ g: c, mode: 'idle', t: 1 + Math.random() * 3, talkCool: 2 + Math.random() * 3, mouthT: 0, head: 1.75, voice: { pitch: 0.7 + Math.random() * 0.3, rate: 1.05 } });
+    }
+    OBST.push({ x: cx, z: cz, hw: 0.25, hd: 0.25, top: withDiner ? 1.25 : 0.5, type: 'chair' });
+  }
 }
 function addSolid(x, z, hw, hd, h, color, deco) {
   const m = mesh(new THREE.BoxGeometry(hw * 2, h, hd * 2), color); m.position.set(x, h / 2, z); scene.add(m);
@@ -202,49 +284,293 @@ const clampArena = (p, r) => { p.x = THREE.MathUtils.clamp(p.x, -AR + r, AR - r)
 // =====================================================================
 //  PERSONAJES
 // =====================================================================
+// ---------- EL CUY ----------
+// pelaje de cuy peruano: marrón con manchas blancas y pancita clara
+const cuyFur = canvasTex(256, 256, (c, w, h) => {
+  c.fillStyle = '#a5622d'; c.fillRect(0, 0, w, h);
+  blob(c, w * 0.75, h * 0.32, w * 0.15, h * 0.28, '#f3ead9');   // mancha blanca en el lomo
+  blob(c, w * 0.02, h * 0.5, w * 0.07, h * 0.18, '#f3ead9');
+  blob(c, w * 0.98, h * 0.5, w * 0.07, h * 0.18, '#f3ead9');
+  blob(c, w * 0.45, h * 0.35, w * 0.08, h * 0.14, '#6b3a17');   // mancha oscura
+  c.fillStyle = '#efe2cc'; c.fillRect(0, h * 0.74, w, h * 0.26);
+  furStrokes(c, w, h, ['#3b2010', '#ffffff', '#7a4520', '#d9a066'], 5000, 7);
+});
+const cuyHeadFur = canvasTex(128, 128, (c, w, h) => {
+  c.fillStyle = '#a5622d'; c.fillRect(0, 0, w, h);
+  c.fillStyle = '#f3ead9'; c.beginPath(); c.moveTo(w * 0.21, 0); c.lineTo(w * 0.29, 0); c.lineTo(w * 0.32, h * 0.6); c.lineTo(w * 0.18, h * 0.6); c.fill();   // franja blanca en la frente
+  c.fillStyle = '#efe2cc'; c.fillRect(0, h * 0.72, w, h * 0.28);
+  furStrokes(c, w, h, ['#3b2010', '#ffffff', '#7a4520'], 1500, 4);
+});
 function makeCuy() {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-  const fur = mat('#a0612e'), white = mat('#f5ecdf'), pink = mat('#f4a6a6'), black = mat('#111', { roughness: 0.3 });
-  const b = mesh(new THREE.SphereGeometry(0.33, 20, 14), fur); b.scale.set(1, 0.78, 1.35); b.position.y = 0.3; body.add(b);
-  const patch = mesh(new THREE.SphereGeometry(0.3, 16, 12), white); patch.scale.set(1.02, 0.7, 0.8); patch.position.set(0, 0.32, -0.12); body.add(patch);
-  const head = mesh(new THREE.SphereGeometry(0.24, 18, 14), fur); head.position.set(0, 0.36, 0.38); body.add(head);
-  const muzzle = mesh(new THREE.SphereGeometry(0.13, 12, 10), white); muzzle.position.set(0, 0.31, 0.56); body.add(muzzle);
-  const nose = mesh(new THREE.SphereGeometry(0.04, 8, 6), pink); nose.position.set(0, 0.36, 0.67); body.add(nose);
-  for (const s of [-1, 1]) {
-    const eye = mesh(new THREE.SphereGeometry(0.045, 10, 8), black); eye.position.set(s * 0.12, 0.44, 0.55); body.add(eye);
-    const ear = mesh(new THREE.SphereGeometry(0.08, 10, 8), pink); ear.scale.set(1, 0.9, 0.4); ear.position.set(s * 0.16, 0.56, 0.32); ear.rotation.z = s * 0.5; body.add(ear);
+  const fur = new THREE.MeshStandardMaterial({ map: cuyFur, bumpMap: furBump, bumpScale: 2, roughness: 0.95 });
+  const headFur = new THREE.MeshStandardMaterial({ map: cuyHeadFur, bumpMap: furBump, bumpScale: 2, roughness: 0.95 });
+  const skin = mat('#e8a598', { roughness: 0.6 }), cream = mat('#f1e4cf', { roughness: 0.9 });
+  const eyeM = mat('#120a06', { roughness: 0.05 }), shine = mat('#ffffff', { emissive: '#ffffff' });
+  // cuerpo: una esfera deformada (trasero más ancho y panza plana)
+  const geo = new THREE.SphereGeometry(0.34, 32, 24), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i); const z = p.getZ(i), rear = Math.max(0, -z / 0.34);
+    x *= 1 + rear * 0.12; y *= 1 + rear * 0.12;
+    if (y < -0.2) y = -0.2 + (y + 0.2) * 0.3;
+    p.setXYZ(i, x, y, z);
   }
+  geo.computeVertexNormals();
+  const b = mesh(geo, fur); b.scale.set(1, 0.85, 1.3); b.position.y = 0.27; body.add(b);
+  // cabeza pegada al cuerpo (los cuyes casi no tienen cuello)
+  const head = mesh(new THREE.SphereGeometry(0.2, 24, 18), headFur); head.scale.set(0.95, 0.88, 1.1); head.position.set(0, 0.36, 0.4); body.add(head);
+  for (const s of [-1, 1]) {
+    const cheek = mesh(new THREE.SphereGeometry(0.07, 12, 10), cream); cheek.scale.set(1, 0.85, 1); cheek.position.set(s * 0.045, 0.3, 0.57); body.add(cheek);
+    const nostril = mesh(new THREE.SphereGeometry(0.009, 6, 5), '#5a2a2a'); nostril.position.set(s * 0.016, 0.335, 0.655); body.add(nostril);
+    // ojos brillantes a los lados de la cabeza
+    const eye = mesh(new THREE.SphereGeometry(0.045, 14, 12), eyeM); eye.position.set(s * 0.13, 0.42, 0.5); body.add(eye);
+    const sh = mesh(new THREE.SphereGeometry(0.012, 6, 5), shine); sh.position.set(s * 0.155, 0.44, 0.53); body.add(sh);
+    // orejitas caídas en forma de pétalo
+    const ear = new THREE.Group(); ear.position.set(s * 0.13, 0.5, 0.33); ear.rotation.set(-0.3, s * 0.4, -s * 0.9); body.add(ear);
+    const eo = mesh(new THREE.SphereGeometry(0.08, 12, 10), '#c98b78'); eo.scale.set(1, 1.15, 0.28); eo.position.y = 0.05; ear.add(eo);
+    const ei = mesh(new THREE.SphereGeometry(0.06, 10, 8), '#f2b3a8'); ei.scale.set(1, 1.1, 0.2); ei.position.set(0, 0.05, 0.016); ear.add(ei);
+  }
+  const nose = mesh(new THREE.SphereGeometry(0.035, 10, 8), skin); nose.scale.set(1.2, 0.8, 0.8); nose.position.set(0, 0.34, 0.625); body.add(nose);
+  const mouth = mesh(new THREE.BoxGeometry(0.006, 0.04, 0.006), '#5a2a2a'); mouth.position.set(0, 0.3, 0.635); body.add(mouth);
+  const chin = mesh(new THREE.SphereGeometry(0.05, 10, 8), cream); chin.position.set(0, 0.26, 0.55); body.add(chin);
+  // bigotes
+  const wp = [];
+  for (const s of [-1, 1]) for (let i = 0; i < 3; i++)
+    wp.push(new THREE.Vector3(s * 0.08, 0.31 - i * 0.015, 0.6), new THREE.Vector3(s * (0.3 + Math.random() * 0.05), 0.34 - i * 0.04, 0.55 + i * 0.02));
+  body.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(wp), new THREE.LineBasicMaterial({ color: '#f5f0e6', transparent: true, opacity: 0.8 })));
+  // patitas con deditos (las de atrás más largas)
   g.feet = [];
-  for (const [fx, fz] of [[-0.16, 0.25], [0.16, 0.25], [-0.16, -0.22], [0.16, -0.22]]) {
-    const f = mesh(new THREE.SphereGeometry(0.07, 8, 6), pink); f.scale.set(1, 0.6, 1.3); f.position.set(fx, 0.05, fz); g.add(f); g.feet.push(f);
+  for (const [fx, fz, len] of [[-0.15, 0.27, 1], [0.15, 0.27, 1], [-0.17, -0.25, 1.4], [0.17, -0.25, 1.4]]) {
+    const f = new THREE.Group(); f.position.set(fx, 0.05, fz); g.add(f);
+    const leg = mesh(new THREE.SphereGeometry(0.065, 10, 8), fur); leg.position.set(0, 0.06, -0.01); f.add(leg);
+    const pad = mesh(new THREE.SphereGeometry(0.06, 10, 8), skin); pad.scale.set(1, 0.55, len); f.add(pad);
+    for (let t = -1; t <= 1; t++) { const toe = mesh(new THREE.SphereGeometry(0.022, 6, 5), skin); toe.position.set(t * 0.03, -0.01, 0.055 * len); f.add(toe); }
+    g.feet.push(f);
   }
   g.body = body;
   return g;
 }
-function makeAbuela(skirtColor, shawlColor) {
-  const g = new THREE.Group();
-  const skirtTex = canvasTex(128, 128, (c, w, h) => {   // pollera con franjas
-    c.fillStyle = skirtColor; c.fillRect(0, 0, w, h);
-    for (const [y, col] of [[0.72, '#ffd166'], [0.8, '#06d6a0'], [0.88, '#ffffff']]) { c.fillStyle = col; c.fillRect(0, h * y, w, 7); }
-  });
-  const skirt = mesh(new THREE.CylinderGeometry(0.32, 0.62, 0.9, 20, 1, true), new THREE.MeshStandardMaterial({ map: skirtTex, side: THREE.DoubleSide, roughness: 0.8 }));
-  skirt.position.y = 0.45; g.add(skirt);
-  const torso = mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.55, 14), '#fff3e0'); torso.position.y = 1.15; g.add(torso);
-  const shawl = mesh(new THREE.CylinderGeometry(0.31, 0.36, 0.3, 14), shawlColor); shawl.position.y = 1.32; g.add(shawl);
-  const head = mesh(new THREE.SphereGeometry(0.2, 16, 12), '#b9845a'); head.position.y = 1.62; g.add(head);
-  for (const s of [-1, 1]) {
-    const eye = mesh(new THREE.SphereGeometry(0.03, 8, 6), '#111'); eye.position.set(s * 0.07, 1.66, 0.18); g.add(eye);
-    const braid = mesh(new THREE.CylinderGeometry(0.045, 0.03, 0.55, 8), '#1d1d1d'); braid.position.set(s * 0.17, 1.35, -0.08); g.add(braid);
+
+// ---------- LA ESCOBA (palo torcido y paja amarrada) ----------
+const strawTex = canvasTex(128, 64, (c, w, h) => {
+  c.fillStyle = '#d9b45a'; c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 140; i++) {
+    c.strokeStyle = pick(['#b88f3a', '#f0d27a', '#a07a2a']); c.lineWidth = 1 + Math.random();
+    const x = Math.random() * w; c.beginPath(); c.moveTo(x, 0); c.lineTo(x + (Math.random() - 0.5) * 6, h); c.stroke();
   }
-  const brow = mesh(new THREE.BoxGeometry(0.2, 0.025, 0.02), '#333'); brow.position.set(0, 1.72, 0.19); brow.rotation.z = 0.0; g.add(brow);
-  const brim = mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.04, 20), '#f1e3c6'); brim.position.y = 1.78; g.add(brim);
-  const crown = mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.3, 16), '#f1e3c6'); crown.position.y = 1.94; g.add(crown);
-  const band = mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.06, 16), '#222'); band.position.y = 1.83; g.add(band);
-  // escoba en un pivote (el hombro)
-  const arm = new THREE.Group(); arm.position.set(0.3, 1.25, 0.05); g.add(arm);
-  const stick = mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.5, 6), '#8d6e4c'); stick.position.set(0, -0.2, 0.55); stick.rotation.x = Math.PI / 2.6; arm.add(stick);
-  const brush = mesh(new THREE.ConeGeometry(0.2, 0.45, 10), '#e0b84f'); brush.position.set(0, -0.48, 1.22); brush.rotation.x = -Math.PI / 2.6 + Math.PI; arm.add(brush);
-  g.arm = arm; g.brow = brow;
+});
+function makeEscoba() {
+  const g = new THREE.Group(), pts = [];
+  let x = 0, z = 0;
+  for (let i = 0; i <= 6; i++) { pts.push(new THREE.Vector3(x, 0.2 - i * 0.2, z)); x += (Math.random() - 0.5) * 0.08; z += (Math.random() - 0.5) * 0.08; }
+  const stickMat = new THREE.MeshStandardMaterial({ map: woodTex, color: '#9c7a54', roughness: 0.85 });
+  g.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.024, 8), stickMat));
+  for (const i of [2, 4]) { const knot = mesh(new THREE.SphereGeometry(0.03, 6, 5), '#6e4f30'); knot.position.copy(pts[i]); knot.scale.set(1, 0.7, 1); g.add(knot); }   // nudos de la madera
+  const brush = new THREE.Group(); brush.position.copy(pts[6]); g.add(brush);
+  const bundle = lathe([[0.03, 0.04], [0.045, 0], [0.07, -0.1], [0.12, -0.3], [0.15, -0.45]], new THREE.MeshStandardMaterial({ map: strawTex, side: THREE.DoubleSide, roughness: 1 }), 20);
+  bundle.scale.z = 0.45; brush.add(bundle);
+  for (const y of [-0.01, -0.07]) {   // amarras de pita roja
+    const tie = mesh(new THREE.TorusGeometry(0.05 - y * 0.25, 0.01, 6, 16), '#c1121f'); tie.scale.y = 0.45; tie.rotation.x = Math.PI / 2; tie.position.y = y; brush.add(tie);
+  }
+  for (let i = 0; i < 26; i++) {   // pajitas sueltas en la punta
+    const a = Math.random() * Math.PI * 2, r = 0.05 + Math.random() * 0.09;
+    const s = limb([Math.cos(a) * r, -0.4, Math.sin(a) * r * 0.42], [Math.cos(a) * (r + 0.04), -0.5 - Math.random() * 0.06, Math.sin(a) * (r + 0.04) * 0.42], 0.005, pick(['#c9a24a', '#e6c76e', '#a8822e']));
+    s.castShadow = false; brush.add(s);
+  }
+  return g;
+}
+
+// ---------- LA ABUELA (y la tía) ----------
+function makeAbuela(skirtColor, shawlColor, skinCol = '#a8714a') {
+  const g = new THREE.Group();
+  const skin = mat(skinCol, { roughness: 0.65 }), hair = '#1d1a18', blouse = '#fff3e0';
+  // medias y zapatos
+  for (const s of [-1, 1]) {
+    g.add(limb([s * 0.12, 0.05, 0], [s * 0.12, 0.3, 0], 0.05, '#6d5446'));
+    const shoe = mesh(new THREE.SphereGeometry(0.065, 12, 8), '#2b2420'); shoe.scale.set(1, 0.5, 1.6); shoe.position.set(s * 0.12, 0.035, 0.04); g.add(shoe);
+  }
+  // pollera con pliegues y franjas bordadas
+  const skirtTex = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = skirtColor; c.fillRect(0, 0, w, h);
+    for (const [y, col, t] of [[0.04, '#ffd166', 10], [0.1, '#06d6a0', 7], [0.15, '#ffffff', 5], [0.2, '#ef476f', 7]]) { c.fillStyle = col; c.fillRect(0, h * y, w, t); }
+    for (let i = 0; i < 16; i++) blob(c, i * 16 + 8, h * 0.28, 4, 4, '#ffd166');   // florcitas bordadas
+    furStrokes(c, w, h, ['#000', '#fff'], 800, 3);   // textura de tela
+  });
+  const skirtMat = new THREE.MeshStandardMaterial({ map: skirtTex, bumpMap: furBump, bumpScale: 0.6, side: THREE.DoubleSide, roughness: 0.9 });
+  g.add(pleat(lathe([[0.28, 1.0], [0.36, 0.88], [0.46, 0.7], [0.55, 0.5], [0.61, 0.32], [0.64, 0.2]], skirtMat, 48), 0.05, 16));
+  g.add(pleat(lathe([[0.5, 0.4], [0.58, 0.25], [0.62, 0.15]], '#f7f3ea', 40, { side: THREE.DoubleSide }), 0.06, 20));   // fustán blanco que asoma
+  const belt = mesh(new THREE.TorusGeometry(0.29, 0.03, 8, 24), '#e63946'); belt.rotation.x = Math.PI / 2; belt.position.y = 1.0; g.add(belt);   // faja
+  // blusa y lliclla (manta) sobre los hombros
+  const torso = lathe([[0.27, 0.98], [0.3, 1.08], [0.3, 1.2], [0.26, 1.34], [0.15, 1.44], [0.07, 1.47]], blouse, 24); torso.scale.z = 0.85; g.add(torso);
+  const shawlTex = canvasTex(256, 64, (c, w, h) => {
+    c.fillStyle = shawlColor; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#ffd166';
+    for (let i = 0; i < 16; i++) { c.beginPath(); c.moveTo(i * 16 + 8, h * 0.3); c.lineTo(i * 16 + 14, h * 0.5); c.lineTo(i * 16 + 8, h * 0.7); c.lineTo(i * 16 + 2, h * 0.5); c.fill(); }
+    c.fillStyle = '#e63946'; c.fillRect(0, h * 0.12, w, 4); c.fillRect(0, h * 0.85, w, 4);
+  });
+  const shawl = lathe([[0.17, 1.47], [0.27, 1.42], [0.34, 1.32], [0.35, 1.18], [0.33, 1.08]], new THREE.MeshStandardMaterial({ map: shawlTex, side: THREE.DoubleSide, roughness: 0.95 }), 32);
+  shawl.scale.z = 0.9; g.add(shawl);
+  const tupu = mesh(new THREE.SphereGeometry(0.035, 10, 8), '#d9d9d9', { metalness: 0.8, roughness: 0.3 }); tupu.position.set(0, 1.3, 0.32); g.add(tupu);   // prendedor de plata
+  // cuello y cabeza
+  g.add(limb([0, 1.44, 0], [0, 1.54, 0.01], 0.06, skin));
+  const hg = new THREE.Group(); hg.position.y = 1.65; g.add(hg);
+  const head = mesh(new THREE.SphereGeometry(0.16, 24, 18), skin); head.scale.set(0.92, 1.05, 0.98); hg.add(head);
+  for (const s of [-1, 1]) {
+    const cheek = mesh(new THREE.SphereGeometry(0.05, 10, 8), mat('#c4785a', { roughness: 0.7 })); cheek.position.set(s * 0.08, -0.04, 0.11); hg.add(cheek);   // cachetes chaposos
+    const white = mesh(new THREE.SphereGeometry(0.024, 10, 8), '#f5f0e6'); white.position.set(s * 0.055, 0.02, 0.135); hg.add(white);
+    const iris = mesh(new THREE.SphereGeometry(0.014, 8, 6), '#2a1608', { roughness: 0.1 }); iris.position.set(s * 0.055, 0.02, 0.155); hg.add(iris);
+    const brow = mesh(new THREE.BoxGeometry(0.06, 0.014, 0.014), '#4a4a4a'); brow.position.set(s * 0.055, 0.06, 0.145); brow.rotation.z = s * 0.35; hg.add(brow);   // cejas de enojo
+    const ear = mesh(new THREE.SphereGeometry(0.03, 8, 6), skin); ear.scale.z = 0.6; ear.position.set(s * 0.145, 0, 0); hg.add(ear);
+    // trenzas que cuelgan por la espalda, con pompones de colores
+    for (let i = 0; i < 7; i++) {
+      const k = mesh(new THREE.SphereGeometry(0.038 - i * 0.002, 8, 6), hair);
+      k.position.set(s * (0.1 + (i % 2) * 0.012), -0.02 - i * 0.055, -0.1 - i * 0.04); hg.add(k);
+    }
+    const pom = mesh(new THREE.SphereGeometry(0.04, 8, 6), s > 0 ? '#e63946' : '#ffd166'); pom.position.set(s * 0.1, -0.41, -0.38); hg.add(pom);
+  }
+  const nose = mesh(new THREE.SphereGeometry(0.03, 10, 8), skin); nose.scale.set(0.8, 1, 1.3); nose.position.set(0, -0.01, 0.16); hg.add(nose);
+  const mouth = mesh(new THREE.SphereGeometry(0.03, 10, 6), '#5a1e1e'); mouth.scale.set(1.2, 0.25, 0.5); mouth.position.set(0, -0.075, 0.14); hg.add(mouth);
+  const hairCap = mesh(new THREE.SphereGeometry(0.168, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), hair); hairCap.scale.set(0.95, 1.07, 1); hairCap.rotation.x = -0.35; hg.add(hairCap);
+  // sombrero de ala ancha con cinta y flor
+  const hatOpt = { roughness: 0.95, side: THREE.DoubleSide };
+  const hat = new THREE.Group(); hat.position.set(0, 0.12, -0.01); hat.rotation.set(-0.12, 0, 0.08); hg.add(hat);
+  hat.add(lathe([[0.15, 0.01], [0.28, -0.005], [0.36, 0.02], [0.38, 0.05]], '#efe0bf', 32, hatOpt));
+  hat.add(lathe([[0.155, 0], [0.165, 0.12], [0.16, 0.22], [0.13, 0.29], [0.06, 0.31], [0, 0.31]], '#efe0bf', 32, hatOpt));
+  const band = mesh(new THREE.CylinderGeometry(0.168, 0.166, 0.05, 24, 1, true), '#222', { side: THREE.DoubleSide }); band.position.y = 0.04; hat.add(band);
+  for (let i = 0; i < 5; i++) { const pet = mesh(new THREE.SphereGeometry(0.025, 6, 5), '#e63946'); pet.position.set(0.15 + Math.cos(i * 1.26) * 0.025, 0.05 + Math.sin(i * 1.26) * 0.025, 0.07); hat.add(pet); }
+  // brazo con la escoba (gira desde el hombro)
+  const arm = new THREE.Group(); arm.position.set(0.28, 1.36, 0.02); arm.rotation.x = -0.5; g.add(arm);
+  arm.add(limb([0, 0, 0], [0.04, -0.24, 0.1], 0.055, blouse));
+  arm.add(limb([0.04, -0.24, 0.1], [0, -0.3, 0.34], 0.045, skin));
+  const hand = mesh(new THREE.SphereGeometry(0.05, 10, 8), skin); hand.position.set(0, -0.3, 0.36); arm.add(hand);
+  const broom = makeEscoba(); broom.position.set(0, -0.3, 0.36); broom.rotation.set(-1.15, 0, 0.1); arm.add(broom);
+  // el otro brazo, con la mano en la cintura
+  const arm2 = new THREE.Group(); arm2.position.set(-0.28, 1.36, 0.02); g.add(arm2);
+  arm2.add(limb([0, 0, 0], [-0.1, -0.25, 0.02], 0.055, blouse));
+  arm2.add(limb([-0.1, -0.25, 0.02], [0.04, -0.38, 0.16], 0.045, skin));
+  const hand2 = mesh(new THREE.SphereGeometry(0.05, 10, 8), skin); hand2.position.set(0.05, -0.39, 0.18); arm2.add(hand2);
+  g.arm = arm; g.arm2 = arm2; g.mouth = mouth; g.head = hg;
+  return g;
+}
+
+// ---------- SILLAS, BOTELLA Y COMENSALES ----------
+function makeSilla(col) {
+  const g = new THREE.Group(), w = wood(col);
+  const seat = mesh(new THREE.BoxGeometry(0.46, 0.05, 0.44), w); seat.position.y = 0.46; g.add(seat);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const leg = mesh(new THREE.BoxGeometry(0.045, 0.44, 0.045), w); leg.position.set(sx * 0.19, 0.22, sz * 0.18); g.add(leg); }
+  for (const sx of [-1, 1]) { const post = mesh(new THREE.BoxGeometry(0.045, 0.55, 0.045), w); post.position.set(sx * 0.19, 0.74, -0.2); post.rotation.x = -0.08; g.add(post); }
+  for (const y of [0.78, 0.94]) { const slat = mesh(new THREE.BoxGeometry(0.42, 0.07, 0.03), w); slat.position.set(0, y, -0.2 - (y - 0.74) * 0.08); slat.rotation.x = -0.08; g.add(slat); }
+  const bar = mesh(new THREE.BoxGeometry(0.38, 0.03, 0.03), w); bar.position.set(0, 0.13, 0.18); g.add(bar);
+  return g;
+}
+function makeBotella() {
+  const g = new THREE.Group();
+  const glass = new THREE.MeshStandardMaterial({ color: '#6b3410', roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.9 });
+  g.add(lathe([[0, 0], [0.038, 0], [0.04, 0.012], [0.04, 0.15], [0.033, 0.19], [0.016, 0.23], [0.015, 0.29], [0.018, 0.295], [0, 0.3]], glass, 16));
+  const label = mesh(new THREE.CylinderGeometry(0.0405, 0.0405, 0.07, 16, 1, true), '#f2e3c0'); label.position.y = 0.09; g.add(label);
+  const stripe = mesh(new THREE.CylinderGeometry(0.041, 0.041, 0.015, 16, 1, true), '#c1121f'); stripe.position.y = 0.09; g.add(stripe);
+  const cap = mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.015, 10), '#d4a017', { metalness: 0.8, roughness: 0.3 }); cap.position.y = 0.3; g.add(cap);
+  return g;
+}
+// persona sentada mirando hacia +z (hacia la mesa), con una cerveza en la mano
+function makeComensal() {
+  const g = new THREE.Group();
+  const skin = mat(pick(['#a8714a', '#8d5a3b', '#c48b62', '#7a4b2e']), { roughness: 0.65 });
+  const shirt = pick(['#2a9d8f', '#e76f51', '#457b9d', '#f4a261', '#6a4c93', '#d62828', '#3a5a40']);
+  const pants = pick(['#2b2d42', '#5c4033', '#3d405b']), hair = '#1d1a18';
+  for (const s of [-1, 1]) {   // piernas dobladas
+    g.add(limb([s * 0.1, 0.55, -0.05], [s * 0.11, 0.55, 0.33], 0.075, pants));
+    g.add(limb([s * 0.11, 0.55, 0.33], [s * 0.11, 0.08, 0.36], 0.06, pants));
+    const shoe = mesh(new THREE.SphereGeometry(0.065, 10, 8), '#1f1a17'); shoe.scale.set(1, 0.55, 1.6); shoe.position.set(s * 0.11, 0.04, 0.42); g.add(shoe);
+  }
+  const torso = limb([0, 0.62, -0.08], [0, 1.02, -0.06], 0.17, shirt); torso.scale.set(1.15, 1, 0.8); g.add(torso);
+  if (Math.random() < 0.5) { const belly = mesh(new THREE.SphereGeometry(0.17, 14, 10), shirt); belly.scale.set(1.1, 0.9, 0.9); belly.position.set(0, 0.74, 0.03); g.add(belly); }   // barriguita
+  g.add(limb([0, 1.15, -0.06], [0, 1.24, -0.05], 0.055, skin));
+  const hg = new THREE.Group(); hg.position.set(0, 1.35, -0.04); g.add(hg);
+  const head = mesh(new THREE.SphereGeometry(0.13, 20, 14), skin); head.scale.set(0.92, 1.05, 1); hg.add(head);
+  for (const s of [-1, 1]) {
+    const white = mesh(new THREE.SphereGeometry(0.02, 8, 6), '#f5f0e6'); white.position.set(s * 0.045, 0.02, 0.11); hg.add(white);
+    const iris = mesh(new THREE.SphereGeometry(0.012, 8, 6), '#2a1608', { roughness: 0.1 }); iris.position.set(s * 0.045, 0.02, 0.127); hg.add(iris);
+    const brow = mesh(new THREE.BoxGeometry(0.045, 0.012, 0.012), hair); brow.position.set(s * 0.045, 0.055, 0.12); brow.rotation.z = -s * 0.15; hg.add(brow);
+    const ear = mesh(new THREE.SphereGeometry(0.028, 8, 6), skin); ear.scale.z = 0.6; ear.position.set(s * 0.122, 0, 0); hg.add(ear);
+  }
+  const nose = mesh(new THREE.SphereGeometry(0.028, 8, 6), skin); nose.scale.set(0.8, 1, 1.3); nose.position.set(0, -0.01, 0.13); hg.add(nose);
+  const mouth = mesh(new THREE.SphereGeometry(0.026, 8, 6), '#5a1e1e'); mouth.scale.set(1.4, 0.35, 0.5); mouth.position.set(0, -0.06, 0.115); hg.add(mouth);
+  if (Math.random() < 0.5) { const mus = mesh(new THREE.BoxGeometry(0.08, 0.018, 0.02), hair); mus.position.set(0, -0.037, 0.125); hg.add(mus); }   // bigote
+  const ht = Math.random();
+  if (ht < 0.4) {   // chullo de lana con orejeras y pompón
+    const chulloTex = canvasTex(64, 64, (c, w, h) => { const cols = ['#e63946', '#ffd166', '#2a9d8f', '#ffffff']; for (let i = 0; i < 8; i++) { c.fillStyle = cols[i % 4]; c.fillRect(0, i * 8, w, 8); } });
+    const cm = new THREE.MeshStandardMaterial({ map: chulloTex, roughness: 1, side: THREE.DoubleSide });
+    const chullo = lathe([[0.138, 0], [0.142, 0.06], [0.12, 0.13], [0.06, 0.18], [0, 0.19]], cm, 20); chullo.position.y = 0.03; hg.add(chullo);
+    for (const s of [-1, 1]) hg.add(limb([s * 0.12, 0.02, 0], [s * 0.12, -0.12, 0.01], 0.03, '#e63946'));
+    const pom = mesh(new THREE.SphereGeometry(0.035, 8, 6), '#ffd166'); pom.position.y = 0.23; hg.add(pom);
+  } else if (ht < 0.7) {   // gorra
+    const cap = mesh(new THREE.SphereGeometry(0.135, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), pick(['#1d3557', '#c1121f', '#2b2d42'])); cap.position.y = 0.05; hg.add(cap);
+    const visor = mesh(new THREE.BoxGeometry(0.18, 0.015, 0.12), '#222'); visor.position.set(0, 0.055, 0.14); hg.add(visor);
+  } else {   // pelo
+    const hc = mesh(new THREE.SphereGeometry(0.137, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hair); hc.rotation.x = -0.3; hg.add(hc);
+  }
+  const side = Math.random() < 0.5 ? 1 : -1;
+  // brazo con la cerveza (gira desde el hombro para tomar)
+  const armB = new THREE.Group(); armB.position.set(side * 0.22, 1.12, -0.06); g.add(armB);
+  armB.add(limb([0, 0, 0], [side * 0.04, -0.24, 0.08], 0.05, shirt));
+  armB.add(limb([side * 0.04, -0.24, 0.08], [0, -0.08, 0.33], 0.042, skin));
+  const hb = mesh(new THREE.SphereGeometry(0.045, 8, 6), skin); hb.position.set(0, -0.08, 0.33); armB.add(hb);
+  const bottle = makeBotella(); bottle.position.set(0, -0.17, 0.33); armB.add(bottle);
+  // el otro brazo, apoyado en la mesa
+  const armA = new THREE.Group(); armA.position.set(-side * 0.22, 1.12, -0.06); g.add(armA);
+  armA.add(limb([0, 0, 0], [-side * 0.05, -0.24, 0.1], 0.05, shirt));
+  armA.add(limb([-side * 0.05, -0.24, 0.1], [side * 0.04, -0.14, 0.34], 0.042, skin));
+  const ha = mesh(new THREE.SphereGeometry(0.045, 8, 6), skin); ha.position.set(side * 0.04, -0.14, 0.36); armA.add(ha);
+  g.armA = armA; g.armB = armB; g.mouth = mouth; g.head = hg;
+  return g;
+}
+
+// ---------- EL PERRO (un chusco torpe) ----------
+const dogFur = canvasTex(256, 256, (c, w, h) => {
+  c.fillStyle = '#b5803f'; c.fillRect(0, 0, w, h);
+  blob(c, w * 0.3, h * 0.35, 30, 22, '#4a2e17'); blob(c, w * 0.7, h * 0.3, 24, 30, '#4a2e17');
+  c.fillStyle = '#efe6d6'; c.fillRect(0, h * 0.75, w, h * 0.25);
+  furStrokes(c, w, h, ['#2a1a0c', '#f5e6c8', '#8a5a2a'], 5000, 8);
+});
+function makePerro() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const fur = new THREE.MeshStandardMaterial({ map: dogFur, bumpMap: furBump, bumpScale: 1.5, roughness: 0.9 });
+  const cream = mat('#efe6d6', { roughness: 0.9 }), dark = mat('#1a110a', { roughness: 0.15 }), brown = '#4a2e17';
+  const torso = mesh(new THREE.SphereGeometry(0.22, 20, 14), fur); torso.scale.set(0.85, 0.85, 1.75); torso.position.y = 0.5; body.add(torso);
+  const chest = mesh(new THREE.SphereGeometry(0.16, 14, 10), cream); chest.scale.set(0.9, 1, 0.8); chest.position.set(0, 0.47, 0.27); body.add(chest);
+  body.add(limb([0, 0.55, 0.28], [0, 0.72, 0.42], 0.1, fur));   // cuello
+  const collar = mesh(new THREE.TorusGeometry(0.1, 0.02, 6, 16), '#d62828');
+  collar.position.set(0, 0.62, 0.34); collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.17, 0.14).normalize()); body.add(collar);
+  const tag = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.008, 10), '#f4c430', { metalness: 0.8, roughness: 0.3 }); tag.rotation.x = Math.PI / 2; tag.position.set(0, 0.54, 0.43); body.add(tag);
+  // cabeza
+  const hg = new THREE.Group(); hg.position.set(0, 0.76, 0.46); body.add(hg);
+  const skull = mesh(new THREE.SphereGeometry(0.14, 16, 12), fur); skull.scale.set(0.95, 0.9, 1); hg.add(skull);
+  hg.add(limb([0, -0.03, 0.07], [0, -0.05, 0.22], 0.06, cream));   // hocico
+  const nose = mesh(new THREE.SphereGeometry(0.033, 8, 6), dark); nose.scale.set(1.3, 0.9, 0.9); nose.position.set(0, -0.03, 0.29); hg.add(nose);
+  const tongue = new THREE.Group(); tongue.position.set(0.02, -0.09, 0.2); hg.add(tongue);
+  const tm = limb([0, 0, 0], [0.01, -0.1, 0.02], 0.025, '#e86a7a'); tm.scale.x = 1.5; tongue.add(tm);
+  g.ears = [];
+  for (const s of [-1, 1]) {
+    const eye = mesh(new THREE.SphereGeometry(0.028, 10, 8), dark); eye.position.set(s * 0.06, 0.03, 0.115); hg.add(eye);
+    const sh = mesh(new THREE.SphereGeometry(0.008, 5, 4), mat('#fff', { emissive: '#ffffff' })); sh.position.set(s * 0.068, 0.042, 0.14); hg.add(sh);
+    const spot = mesh(new THREE.SphereGeometry(0.018, 6, 5), '#d9a066'); spot.position.set(s * 0.055, 0.075, 0.11); hg.add(spot);   // "cejas" de perro
+    const ep = new THREE.Group(); ep.position.set(s * 0.1, 0.08, -0.02); hg.add(ep);   // orejas caídas que se bambolean
+    const ear = mesh(new THREE.SphereGeometry(0.09, 10, 8), brown); ear.scale.set(0.45, 1, 0.22); ear.position.set(s * 0.03, -0.08, 0); ep.add(ear);
+    g.ears.push(ep);
+  }
+  // patas
+  g.legs = [];
+  for (const [x, z] of [[-0.11, 0.22], [0.11, 0.22], [-0.11, -0.24], [0.11, -0.24]]) {
+    const pv = new THREE.Group(); pv.position.set(x, 0.48, z); body.add(pv);
+    pv.add(limb([0, 0, 0], [0, -0.42, 0.02], 0.045, '#a8743a'));
+    const paw = mesh(new THREE.SphereGeometry(0.055, 8, 6), cream); paw.scale.set(1, 0.6, 1.3); paw.position.set(0, -0.44, 0.04); pv.add(paw);
+    g.legs.push(pv);
+  }
+  // cola
+  const tail = new THREE.Group(); tail.position.set(0, 0.6, -0.36); body.add(tail);
+  tail.add(limb([0, 0, 0], [0, 0.15, -0.12], 0.03, fur)); tail.add(limb([0, 0.15, -0.12], [0, 0.28, -0.1], 0.024, fur));
+  g.body = body; g.head = hg; g.tail = tail; g.tongue = tongue;
   return g;
 }
 
@@ -268,6 +594,7 @@ function setupItems() {
   for (const it of items) scene.remove(it.m);
   items.length = 0;
   for (const o of OBST) {   // cosas encima de mesas y mesones
+    if (o.type === 'chair') continue;
     const n = o.type === 'table' ? 5 : o.hw > 1 ? 6 : 2;
     for (let i = 0; i < n; i++) {
       const kind = ['plato', 'plato', 'jarra', 'olla', 'papa', 'choclo'][Math.random() * 6 | 0];
@@ -282,6 +609,7 @@ function freeSpot(minDistFrom) {
   for (let t = 0; t < 100; t++) {
     const x = (Math.random() * 2 - 1) * (AR - 1.5), z = (Math.random() * 2 - 1) * (AR - 1.5);
     if (OBST.some(o => inside(o, x, z, 0.6))) continue;
+    if (Math.hypot(x - WATER.x, z - WATER.z) < 1.3) continue;   // no encima del plato de agua
     if (minDistFrom && Math.hypot(x - minDistFrom.x, z - minDistFrom.z) < 6) continue;
     return { x, z };
   }
@@ -298,6 +626,20 @@ for (let i = 0; i < 6; i++) {
 scene.add(lettuce);
 const lettuceGlow = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.5, 24), new THREE.MeshBasicMaterial({ color: '#c6ff7a', transparent: true, opacity: 0.6 }));
 lettuceGlow.rotation.x = -Math.PI / 2; scene.add(lettuceGlow);
+
+// plato de agua: el cuy toma y recupera energía y una vida; luego tarda en llenarse
+const WATER = { x: 15, z: 5, level: 1 };
+WATER.g = new THREE.Group(); WATER.g.position.set(WATER.x, 0, WATER.z); scene.add(WATER.g);
+WATER.g.add(lathe([[0, 0], [0.3, 0], [0.37, 0.04], [0.41, 0.16], [0.38, 0.175], [0.34, 0.07], [0, 0.06]], '#b5651d', 32, { roughness: 0.5 }));
+{ const rim = mesh(new THREE.TorusGeometry(0.395, 0.018, 6, 32), '#1d4ed8'); rim.rotation.x = Math.PI / 2; rim.position.y = 0.17; WATER.g.add(rim); }
+WATER.water = new THREE.Mesh(new THREE.CircleGeometry(0.36, 32), new THREE.MeshStandardMaterial({ color: '#4fc3f7', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.85 }));
+WATER.water.rotation.x = -Math.PI / 2; WATER.water.position.y = 0.14; WATER.g.add(WATER.water);
+WATER.drop = new THREE.Group(); WATER.g.add(WATER.drop);   // gotita flotante que avisa que hay agua
+{ const dm = new THREE.MeshStandardMaterial({ color: '#4fc3f7', emissive: '#1e88e5', emissiveIntensity: 0.6, roughness: 0.1 });
+  const s = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), dm); WATER.drop.add(s);
+  const c = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.18, 14), dm); c.position.y = 0.12; WATER.drop.add(c); }
+WATER.glow = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.6, 32), new THREE.MeshBasicMaterial({ color: '#7fd3ff', transparent: true, opacity: 0.6 }));
+WATER.glow.rotation.x = -Math.PI / 2; WATER.glow.position.y = 0.02; WATER.g.add(WATER.glow);
 function placeLettuce() { const p = freeSpot(cuy.p); lettuce.position.set(p.x, 0, p.z); lettuceGlow.position.set(p.x, 0.02, p.z); }
 
 // =====================================================================
@@ -374,32 +716,67 @@ const Snd = (() => {
     swoosh() { if (ac) hiss(t(), 0.3, 0.25, 900, 'bandpass'); },
     caught() { if (!ac) return; [72, 67, 64, 60].forEach((n, i) => tone(440 * Math.pow(2, (n - 69) / 12), t() + i * 0.15, 0.25, 'square', 0.08)); this.squeak(); },
     tia() { if (!ac) return; [60, 64, 67, 72].forEach((n, i) => tone(440 * Math.pow(2, (n - 69) / 12), t() + i * 0.1, 0.2, 'sawtooth', 0.06)); },
+    bark() { if (!ac) return; for (const d of [0, 0.16]) { tone(520, t() + d, 0.1, 'sawtooth', 0.1, 260); hiss(t() + d, 0.08, 0.2, 1100); } },
+    whine() { if (ac) tone(950, t(), 0.5, 'sine', 0.1, 450); },
+    ouch() { if (ac) { tone(1600, t(), 0.25, 'sine', 0.18, 700); tone(1200, t() + 0.05, 0.2, 'triangle', 0.08, 500); } },
+    slurp() { if (!ac) return; for (let i = 0; i < 4; i++) tone(300 + i * 90, t() + i * 0.09, 0.08, 'sine', 0.15, 650 + i * 90); },
+  };
+})();
+
+// VOZ: los personajes hablan de verdad usando la voz del navegador (en español)
+const Voz = (() => {
+  const ok = 'speechSynthesis' in window;
+  let voz = null;
+  const elegir = () => { const vs = speechSynthesis.getVoices(); voz = vs.find(v => /^es[-_](PE|419|MX|US|CO|AR|CL)/i.test(v.lang)) || vs.find(v => v.lang.startsWith('es')) || null; };
+  if (ok) { elegir(); speechSynthesis.onvoiceschanged = elegir; }
+  return {
+    decir(text, { pitch = 1.3, rate = 1.15, prio = false } = {}) {
+      if (!ok || Snd.isMuted()) return;
+      if (speechSynthesis.speaking) { if (!prio) return; speechSynthesis.cancel(); }   // no hablan todos a la vez
+      const u = new SpeechSynthesisUtterance(text.replace(/[^\p{L}\p{N}\s¡!¿?,.]/gu, ''));
+      u.lang = voz ? voz.lang : 'es-ES'; if (voz) u.voice = voz;
+      u.pitch = pitch; u.rate = rate;
+      speechSynthesis.speak(u);
+    },
+    callar() { if (ok) speechSynthesis.cancel(); },
   };
 })();
 
 // =====================================================================
 //  ESTADO DEL JUEGO
 // =====================================================================
-const cuy = { g: makeCuy(), p: new THREE.Vector3(), v: new THREE.Vector3(), vy: 0, y: 0, face: 0, onGround: true, stam: 1, size: 1, boost: 0, squash: 0, wasUnder: false, r: 0.32 };
+const cuy = { g: makeCuy(), p: new THREE.Vector3(), v: new THREE.Vector3(), vy: 0, y: 0, face: 0, onGround: true, stam: 1, size: 1, boost: 0, squash: 0, wasUnder: false, r: 0.32, lives: VIDAS, inv: 0 };
 scene.add(cuy.g);
 const abuelas = [];
 function spawnAbuela(isTia) {
-  const g = makeAbuela(isTia ? '#7b2cbf' : '#d62828', isTia ? '#2a9d8f' : '#6a4c93');
+  const g = makeAbuela(isTia ? '#7b2cbf' : '#d62828', isTia ? '#2a9d8f' : '#6a4c93', isTia ? '#b98257' : '#a8714a');
   const p = isTia ? new THREE.Vector3(AR - 2, 0, AR - 2) : new THREE.Vector3(0, 0, -AR + 3);
   g.position.copy(p); scene.add(g);
-  abuelas.push({ g, p, face: 0, swing: 0, cool: 0, side: 1, tia: isTia, r: 0.5, hitDone: false, bob: 0 });
+  const a = { g, p, face: 0, swing: 0, cool: 0, side: 1, tia: isTia, r: 0.5, hitDone: false, bob: 0,
+    talkCool: 0, mouthT: 0, saw: false, greeted: false, head: 2.25, voice: isTia ? { pitch: 1.7, rate: 1.25 } : { pitch: 1.45, rate: 1.15 } };
+  abuelas.push(a);
+  return a;
 }
-let state = 'menu', time = 0, score = 0, best = +(localStorage.getItem('cuy_best') || 0), combo = 0, comboT = 0, shake = 0, tiaCame = false, deadT = 0, eaten = 0, broken = 0;
+// el perro: se crea una vez y aparece a los PERRO_AT segundos
+const perro = { g: makePerro(), p: new THREE.Vector3(), v: new THREE.Vector3(), face: 0, state: 'off', t: 0, cool: 0, r: 0.4, side: 1, run: 0,
+  barkT: 0, tripCool: 0, bumping: false, dog: true, talkCool: 0, head: 1.3 };
+scene.add(perro.g);
+let state = 'menu', time = 0, score = 0, best = +(localStorage.getItem('cuy_best') || 0), combo = 0, comboT = 0, shake = 0, tiaCame = false, deadT = 0, eaten = 0, broken = 0, wasHidden = false;
 const keys = {};
 const $ = id => document.getElementById(id);
 
 function reset() {
   for (const a of abuelas) scene.remove(a.g);
   abuelas.length = 0;
+  clearBubbles(); Voz.callar();
   spawnAbuela(false);
   cuy.p.set(0, 0, 8); cuy.v.set(0, 0, 0); cuy.vy = 0; cuy.y = 0; cuy.stam = 1; cuy.size = 1; cuy.boost = 0; cuy.face = Math.PI;
+  cuy.lives = VIDAS; cuy.inv = 0; cuy.g.visible = true;
   cuy.g.rotation.set(0, 0, 0);
-  time = 0; score = 0; combo = 0; comboT = 0; tiaCame = false; deadT = 0; eaten = 0; broken = 0;
+  Object.assign(perro, { state: 'off', t: 0, cool: 0, barkT: 0, tripCool: 0, talkCool: 0 });
+  perro.v.set(0, 0, 0); perro.g.visible = false; perro.g.body.rotation.set(0, 0, 0);
+  WATER.level = 1;
+  time = 0; score = 0; combo = 0; comboT = 0; tiaCame = false; deadT = 0; eaten = 0; broken = 0; wasHidden = false;
   setupItems(); placeLettuce();
 }
 
@@ -436,7 +813,7 @@ $('jumpBtn').addEventListener('pointerdown', e => { e.preventDefault(); jump(); 
 $('runBtn').addEventListener('pointerdown', e => { e.preventDefault(); touch.run = true; });
 $('runBtn').addEventListener('pointerup', () => { touch.run = false; });
 $('runBtn').addEventListener('pointerleave', () => { touch.run = false; });
-function toggleMute() { $('mute').textContent = Snd.toggle() ? '🔇' : '🔊'; }
+function toggleMute() { const m = Snd.toggle(); $('mute').textContent = m ? '🔇' : '🔊'; if (m) Voz.callar(); }
 $('mute').addEventListener('click', e => { e.stopPropagation(); Snd.init(); toggleMute(); });
 $('mute').textContent = Snd.isMuted() ? '🔇' : '🔊';
 
@@ -466,6 +843,59 @@ function addChaos(pts, pos, label) {
   popText(`${label} +${gain}`, pos, mult > 2 ? '#ffe14d' : '#fff');
   if (combo >= 2) { const c = $('combo'); c.textContent = `¡CAOS x${mult}!`; c.style.opacity = 1; }
   if (combo === 5) msg('¡QUÉ DESASTRE! 🔥', 1500);
+}
+
+// --- lo que dicen los personajes (globito + voz) ---
+const FRASES = {
+  ver:      ['¡Ven acá, cuy!', '¡Ya te vi!', '¡No te escapas!', '¡Al horno vas!', '¡Quieto ahí!'],
+  esconde:  ['¿Dónde te metiste?', '¡Sal de ahí, cuy!', '¡No te escondas!', '¡Ya te voy a sacar!'],
+  plato:    ['¡Mi plato!', '¡Ay, mi platito!', '¡Cuy malcriado!'],
+  jarra:    ['¡Mi jarra!', '¡Ay, mi jarrita!', '¡Lo rompiste todo!'],
+  golpe:    ['¡Toma!', '¡Ya casi te tengo!', '¡Quieto, cuy!'],
+  falla:    ['¡Uy, se me escapó!', '¡Ay, mi espalda!'],
+  comensal: ['¡Salud!', '¡Ahí va el cuy!', '¡Corre, cuycito!', '¡Atrápalo, abuelita!', '¡Qué tal cuy!'],
+  susto:    ['¡Uyyy!', '¡Cuidado!', '¡Jajaja!'],
+};
+const bubbles = [];
+function say(ent, text, opt = {}) {
+  if (!ent || (ent.talkCool > 0 && !opt.force)) return;
+  ent.talkCool = opt.cool ?? 3; ent.mouthT = 0.7;
+  if (ent.bubble) ent.bubble.remove();
+  const d = document.createElement('div'); d.className = 'bubble'; d.textContent = text; document.body.appendChild(d);
+  ent.bubble = d; ent.bubbleT = 1.8;
+  if (!bubbles.includes(ent)) bubbles.push(ent);
+  if (opt.voice !== false) Voz.decir(text, { ...ent.voice, prio: opt.prio });
+}
+function updateBubbles(dt) {
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const e = bubbles[i]; e.bubbleT -= dt;
+    if (e.bubbleT <= 0) { e.bubble.remove(); e.bubble = null; bubbles.splice(i, 1); continue; }
+    tmpV.copy(e.g.position); tmpV.y += e.head; tmpV.project(camera);
+    e.bubble.style.left = ((tmpV.x * 0.5 + 0.5) * innerWidth) + 'px'; e.bubble.style.top = ((-tmpV.y * 0.5 + 0.5) * innerHeight) + 'px';
+    e.bubble.style.opacity = tmpV.z > 1 ? 0 : Math.min(1, e.bubbleT * 3);
+  }
+}
+function clearBubbles() { for (const e of bubbles) { e.bubble.remove(); e.bubble = null; } bubbles.length = 0; }
+const nearestAbuela = pos => {
+  let best = null, bd = 1e9;
+  for (const a of abuelas) { const d = Math.hypot(a.p.x - pos.x, a.p.z - pos.z); if (d < bd) { bd = d; best = a; } }
+  return best;
+};
+
+// el cuy recibe un golpe: pierde una vida, sale volando y queda un ratito invencible
+function hurtCuy(src) {
+  if (state !== 'play' || cuy.inv > 0) return;
+  cuy.lives--;
+  updateHUD();
+  if (cuy.lives <= 0) { caught(src); return; }
+  cuy.inv = INVULNERABLE;
+  cuy.v.set(Math.sin(src.face) * 9, 0, Math.cos(src.face) * 9); cuy.vy = 6; cuy.onGround = false;
+  shake = 0.5; Snd.ouch();
+  burst(cuy.p.clone().setY(cuy.y + 0.3), '#a0612e', 10, 4, 0.06);
+  popText('-1 ❤️', cuy.p.clone().setY(cuy.y + 1), '#ff5a5a');
+  msg(cuy.lives === 1 ? '¡ÚLTIMA VIDA! Busca agua 💧' : '¡AY! 💥', 1300);
+  if (src.dog) say(src, '¡GRRR!', { force: true, voice: false });
+  else say(src, pick(FRASES.golpe), { force: true, prio: true });
 }
 
 // =====================================================================
@@ -520,24 +950,38 @@ function updateCuy(dt) {
   cuy.g.feet.forEach((f, i) => { f.position.y = 0.05 + (cuy.onGround && hs > 0.5 ? Math.max(0, Math.sin(run + i * 1.6)) * 0.08 : 0); });
   if (wantRun && cuy.onGround && Math.random() < 0.3) burst(new THREE.Vector3(cuy.p.x, cuy.y + 0.05, cuy.p.z), '#e8cfa8', 1, 1.2, 0.05);
   if (wantRun && Math.random() < dt * 1.5) Snd.squeak();
+  // parpadea mientras es invencible
+  cuy.inv = Math.max(0, cuy.inv - dt);
+  cuy.g.visible = cuy.inv <= 0 || Math.floor(cuy.inv * 12) % 2 === 0;
+}
+
+// busca una dirección libre hacia "base" (rodea mesas, sillas y mesones). La usan la abuela y el perro.
+function freeDir(e, base) {
+  for (const t of [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3]) {
+    const d = t * e.side, ang = base + d, px = e.p.x + Math.sin(ang) * 1.3, pz = e.p.z + Math.cos(ang) * 1.3;
+    if (!OBST.some(o => inside(o, px, pz, e.r + 0.05)) && Math.abs(px) < AR - 0.5 && Math.abs(pz) < AR - 0.5) { if (d !== 0) e.side = Math.sign(d); return ang; }
+  }
+  return base;
 }
 
 function updateAbuelas(dt) {
   const ramp = Math.min(1, time / ABUELA_RAMP);
+  // si el cuy se acaba de esconder, la abuela más cercana reclama
+  if (cuy.wasUnder && !wasHidden) { const a = nearestAbuela(cuy.p); if (a && Math.hypot(a.p.x - cuy.p.x, a.p.z - cuy.p.z) < 7) say(a, pick(FRASES.esconde), { force: true }); }
+  wasHidden = cuy.wasUnder;
   for (const a of abuelas) {
+    a.talkCool -= dt; a.mouthT -= dt;
     const spd = (ABUELA_V0 + (ABUELA_VMAX - ABUELA_V0) * ramp) * (a.tia ? 0.92 : 1);
     const tx = cuy.p.x + cuy.v.x * 0.35, tz = cuy.p.z + cuy.v.z * 0.35;
     const base = Math.atan2(tx - a.p.x, tz - a.p.z);
     const dist = Math.hypot(cuy.p.x - a.p.x, cuy.p.z - a.p.z);
     // busca una dirección libre (rodea mesas y mesones)
-    let dir = base;
-    if (dist > 0.9) {
-      const tries = [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3].map(d => d * a.side);
-      for (const d of tries) {
-        const ang = base + d, px = a.p.x + Math.sin(ang) * 1.3, pz = a.p.z + Math.cos(ang) * 1.3;
-        if (!OBST.some(o => inside(o, px, pz, a.r + 0.05)) && Math.abs(px) < AR - 0.5 && Math.abs(pz) < AR - 0.5) { dir = ang; if (d !== 0) a.side = Math.sign(d); break; }
-      }
-    }
+    const dir = dist > 0.9 ? freeDir(a, base) : base;
+    // ¡te ve! (al empezar y cada vez que sales a la vista cerca de ella)
+    if (!a.greeted && time > 0.8) { a.greeted = true; say(a, a.tia ? '¡Ya llegué! ¿Dónde está ese cuy?' : '¡Ven acá, cuy!', { force: true, prio: true }); }
+    const sees = dist < 7 && !cuy.wasUnder;
+    if (sees && !a.saw && a.greeted) say(a, pick(FRASES.ver));
+    a.saw = sees;
     const moving = a.swing <= 0 && dist > 0.8 && time > 1.5;
     if (moving) { a.p.x += Math.sin(dir) * spd * dt; a.p.z += Math.cos(dir) * spd * dt; }
     for (const o of OBST) pushOut(a.p, a.r, o);
@@ -557,14 +1001,16 @@ function updateAbuelas(dt) {
     if (a.swing > 0) {
       a.swing -= dt;
       const k = 1 - a.swing / 0.45;
-      a.g.arm.rotation.x = Math.sin(k * Math.PI) * 1.3;
+      a.g.arm.rotation.x = -0.5 + Math.sin(k * Math.PI) * 1.1;
       if (!a.hitDone && k > 0.45) {
         a.hitDone = true;
         const fx = a.p.x + Math.sin(a.face) * 0.8, fz = a.p.z + Math.cos(a.face) * 0.8;
-        if (Math.hypot(cuy.p.x - fx, cuy.p.z - fz) < 0.95 && cuy.y < 1.4 && !cuy.wasUnder) caught(a);
-        else if (cuy.wasUnder && dist < REACH + 0.3) { popText('¡FALLÓ!', a.p.clone().setY(2), '#7bd94a'); Snd.thud(); }
+        if (Math.hypot(cuy.p.x - fx, cuy.p.z - fz) < 0.95 && cuy.y < 1.4 && !cuy.wasUnder) hurtCuy(a);
+        else if (cuy.wasUnder && dist < REACH + 0.3) { popText('¡FALLÓ!', a.p.clone().setY(2), '#7bd94a'); Snd.thud(); if (Math.random() < 0.4) say(a, pick(FRASES.falla)); }
       }
-    } else a.g.arm.rotation.x *= 0.85;
+    } else a.g.arm.rotation.x += (-0.5 - a.g.arm.rotation.x) * 0.15;
+    a.g.arm2.rotation.x = moving ? Math.sin(a.bob) * 0.25 : 0;
+    a.g.mouth.scale.y = a.mouthT > 0 ? 1 + Math.abs(Math.sin(time * 22)) * 3 : 1;   // mueve la boca al hablar
     a.g.position.set(a.p.x, Math.abs(Math.sin(a.bob)) * 0.06, a.p.z);
     a.g.rotation.y = a.face;
     a.g.rotation.z = Math.sin(a.bob) * 0.05;
@@ -601,6 +1047,11 @@ function updateItems(dt) {
         burst(p.clone(), it.kind === 'plato' ? '#fafafa' : '#c2410c', 14, 4, 0.07);
         Snd.crash(); shake = Math.max(shake, 0.25); broken++;
         addChaos(it.k.pts, p, '¡CRASH!');
+        if (state === 'play') {
+          const a = nearestAbuela(p);
+          if (a) say(a, pick(it.kind === 'plato' ? FRASES.plato : FRASES.jarra), { cool: 2, prio: true });
+          for (const c of comensales) if (Math.hypot(c.g.position.x - p.x, c.g.position.z - p.z) < 3.5) say(c, pick(FRASES.susto), { voice: false, cool: 4 });
+        }
         scene.remove(it.m); items.splice(i, 1); continue;
       }
       if (impact > 3) { if (it.kind === 'olla') Snd.clang(); else Snd.thud(); burst(p.clone(), '#e8cfa8', 3, 2, 0.05); }
@@ -611,14 +1062,137 @@ function updateItems(dt) {
   }
 }
 
+// ---------- EL PERRO TORPE ----------
+function spawnPerro() {
+  perro.p.set(-AR + 2, 0, AR - 2); perro.v.set(0, 0, 0); perro.state = 'chase'; perro.g.visible = true;
+  Snd.bark(); msg('¡SOLTARON AL PERRO! 🐶', 2500); say(perro, '¡GUAU GUAU!', { force: true, voice: false });
+}
+function tripPerro(text) {   // se tropieza y queda patas arriba un ratito
+  perro.state = 'trip'; perro.t = 1.5; perro.tripCool = 3;
+  popText(text, perro.p.clone().setY(1), '#ffe14d'); Snd.whine(); shake = Math.max(shake, 0.15);
+}
+function updatePerro(dt) {
+  const d = perro;
+  if (d.state === 'off') return;
+  d.t -= dt; d.cool -= dt; d.barkT -= dt; d.tripCool -= dt; d.talkCool -= dt;
+  const dist = Math.hypot(cuy.p.x - d.p.x, cuy.p.z - d.p.z);
+  const spdNow = Math.hypot(d.v.x, d.v.z);
+  if (d.state === 'chase') {
+    const base = Math.atan2(cuy.p.x - d.p.x, cuy.p.z - d.p.z);
+    const dir = dist > 0.8 ? freeDir(d, base) : base;
+    const spd = PERRO_V * (cuy.wasUnder && dist < 3 ? 0.25 : 1);
+    const wx = Math.sin(dir) * spd, wz = Math.cos(dir) * spd;
+    // torpe: si gira muy brusco corriendo, se tropieza
+    if (spdNow > 3.5 && d.tripCool <= 0) {
+      const ang = Math.acos(THREE.MathUtils.clamp((d.v.x * wx + d.v.z * wz) / (spdNow * spd), -1, 1));
+      if (ang > 1.7 && Math.random() < dt * 2.5) tripPerro('¡CATAPLÚM! 💫');
+    }
+    // acelera y gira lento: se pasa de largo
+    d.v.x += (wx - d.v.x) * Math.min(1, dt * 2.2);
+    d.v.z += (wz - d.v.z) * Math.min(1, dt * 2.2);
+    // ladra (más si el cuy está escondido)
+    if (d.barkT <= 0 && (cuy.wasUnder && dist < 3.5 || Math.random() < dt * 0.6)) {
+      Snd.bark(); d.barkT = cuy.wasUnder ? 0.8 : 1.5;
+      if (Math.random() < 0.5) say(d, '¡GUAU!', { voice: false, cool: 1 });
+    }
+    // a veces se distrae persiguiendo su propia cola
+    if (dist > 4 && Math.random() < dt * 0.05) { d.state = 'tail'; d.t = 1.6; say(d, '¿?', { voice: false, force: true }); }
+    // mordisco
+    if (dist < 0.75 && cuy.y < 0.7 && !cuy.wasUnder && d.cool <= 0) {
+      d.cool = 1.5; hurtCuy(d);
+      if (state === 'play') { d.state = 'happy'; d.t = 1.3; }
+    }
+  } else {
+    d.v.multiplyScalar(1 - Math.min(1, dt * (d.state === 'trip' ? 2.5 : 6)));
+    if (d.t <= 0 && state === 'play') { d.state = 'chase'; d.g.body.rotation.z = 0; }
+  }
+  d.p.x += d.v.x * dt; d.p.z += d.v.z * dt;
+  let hit = null;
+  for (const o of OBST) if (pushOut(d.p, d.r, o)) hit = o;
+  for (const a of abuelas) {   // no atraviesa a las abuelas
+    const dx = d.p.x - a.p.x, dz = d.p.z - a.p.z, dd = Math.hypot(dx, dz);
+    if (dd < 0.9 && dd > 0.01) { d.p.x += dx / dd * (0.9 - dd); d.p.z += dz / dd * (0.9 - dd); }
+  }
+  clampArena(d.p, d.r);
+  // choca contra un mueble corriendo: ¡PLAF! (y si es una mesa, se caen cosas)
+  if (hit && !d.bumping && d.state === 'chase' && spdNow > 4.2 && d.tripCool <= 0) {
+    tripPerro('¡PLAF!'); d.v.multiplyScalar(-0.3);
+    if (hit.type === 'table') for (const it of items) if (it.sleep && inside(hit, it.m.position.x, it.m.position.z) && it.m.position.y > 0.8 && Math.random() < 0.6)
+      kick(it, it.m.position.x - d.p.x, it.m.position.z - d.p.z, 1.5 + Math.random() * 2, false);
+  }
+  d.bumping = !!hit;
+  for (const it of items) if (it.m.position.y < 0.5 && spdNow > 1 && Math.hypot(it.m.position.x - d.p.x, it.m.position.z - d.p.z) < d.r + it.k.r) kick(it, d.v.x, d.v.z, 3, false);
+  // animación
+  const sp = Math.hypot(d.v.x, d.v.z), g = d.g;
+  if (d.state === 'tail' || d.state === 'happy') d.face += dt * 11;   // da vueltas
+  else if (sp > 0.3 && d.state !== 'trip') { let df = Math.atan2(d.v.x, d.v.z) - d.face; df = Math.atan2(Math.sin(df), Math.cos(df)); d.face += df * Math.min(1, dt * 7); }
+  d.run += dt * (4 + sp * 3.2);
+  const legA = d.state === 'trip' ? 1 : Math.min(1, sp / 3);
+  const legSpeed = d.state === 'trip' ? 3 : 1;
+  g.legs.forEach((l, i) => { l.rotation.x = Math.sin(d.run * legSpeed + [0, 0.5, Math.PI, Math.PI + 0.5][i]) * 0.75 * legA; });
+  g.tail.rotation.z = Math.sin(time * (d.state === 'happy' ? 30 : 16)) * 0.6;
+  g.ears.forEach((e, i) => { e.rotation.x = Math.sin(d.run * 2 + i) * 0.35 * Math.min(1, sp / 2); e.rotation.z = (i ? -1 : 1) * 0.2; });
+  g.tongue.rotation.x = Math.sin(d.run * 2) * 0.25;
+  g.body.rotation.z += ((d.state === 'trip' ? 1.45 : 0) - g.body.rotation.z) * Math.min(1, dt * 10);   // patas arriba
+  g.position.set(d.p.x, d.state === 'trip' ? 0 : Math.abs(Math.sin(d.run)) * 0.05, d.p.z);
+  g.rotation.y = d.face;
+}
+
+// ---------- LOS COMENSALES ----------
+function updateComensales(dt) {
+  for (const c of comensales) {
+    c.talkCool -= dt; c.t -= dt; c.mouthT -= dt;
+    const g = c.g, dx = cuy.p.x - g.position.x, dz = cuy.p.z - g.position.z, dist = Math.hypot(dx, dz);
+    if (state === 'play' && dist < 2.2 && c.mode !== 'cheer' && c.talkCool <= 0) { c.mode = 'cheer'; c.t = 1.6; say(c, pick(FRASES.comensal), { cool: 7 }); }
+    if (c.t <= 0) {
+      if (c.mode === 'idle' && Math.random() < 0.6) { c.mode = 'drink'; c.t = 2; }
+      else { c.mode = 'idle'; c.t = 2 + Math.random() * 4; }
+    }
+    let ta = 0, tb = 0, tilt = 0;
+    if (c.mode === 'drink') { const k = Math.sin(THREE.MathUtils.clamp((2 - c.t) / 2, 0, 1) * Math.PI); tb = -1.25 * k; tilt = -0.3 * k; }   // sube la botella y toma
+    if (c.mode === 'cheer') { ta = -2 + Math.sin(time * 14) * 0.3; tb = -2 + Math.sin(time * 14 + 1) * 0.3; }   // levanta los brazos
+    g.armA.rotation.x += (ta - g.armA.rotation.x) * Math.min(1, dt * 8);
+    g.armB.rotation.x += (tb - g.armB.rotation.x) * Math.min(1, dt * 8);
+    // mira al cuy si está cerca
+    let look = 0;
+    if (dist < 6) { look = Math.atan2(dx, dz) - g.rotation.y; look = THREE.MathUtils.clamp(Math.atan2(Math.sin(look), Math.cos(look)), -1.1, 1.1); }
+    g.head.rotation.y += (look - g.head.rotation.y) * Math.min(1, dt * 5);
+    g.head.rotation.x += (tilt - g.head.rotation.x) * Math.min(1, dt * 5);
+    g.mouth.scale.y = c.mouthT > 0 ? 1 + Math.abs(Math.sin(time * 22)) * 3 : 1;
+  }
+}
+
+// ---------- EL PLATO DE AGUA ----------
+function updateWater(dt, now) {
+  const W = WATER;
+  if (W.level < 1) W.level = Math.min(1, W.level + dt / AGUA_RECARGA);
+  const full = W.level >= 1;
+  W.water.position.y = 0.075 + W.level * 0.065;
+  W.water.scale.setScalar(0.85 + W.level * 0.15);
+  W.drop.visible = full; W.glow.visible = full;
+  W.drop.position.y = 0.8 + Math.sin(now * 0.004) * 0.1; W.drop.rotation.y += dt * 2;
+  W.glow.material.opacity = 0.35 + Math.sin(now * 0.006) * 0.25;
+  if (state !== 'play' || !full) return;
+  const needs = cuy.lives < VIDAS || cuy.stam < 0.8;
+  if (needs && Math.hypot(cuy.p.x - W.x, cuy.p.z - W.z) < 0.75 && cuy.y < 0.3) {
+    const heal = cuy.lives < VIDAS;
+    cuy.lives = Math.min(VIDAS, cuy.lives + 1); cuy.stam = 1; W.level = 0;
+    Snd.slurp(); burst(new THREE.Vector3(W.x, 0.3, W.z), '#4fc3f7', 12, 2.5, 0.06);
+    popText(heal ? '¡GLUP! +❤️' : '¡GLUP! +energía', new THREE.Vector3(W.x, 1, W.z), '#7fd3ff');
+    updateHUD();
+  }
+}
+
 function caught(a) {
-  state = 'over'; deadT = 0;
+  state = 'over'; deadT = 0; cuy.g.visible = true; cuy.inv = 0;
+  if (perro.state !== 'off') { perro.state = 'happy'; perro.t = 99; perro.g.body.rotation.z = 0; }
+  say(a, a.dog ? '¡GUAU GUAU!' : '¡Te atrapé!', { force: true, prio: true, voice: !a.dog });
   Snd.caught(); Snd.setMusic(false); shake = 0.8;
   cuy.vy = 9; cuy.v.set(Math.sin(a.face) * 6, 0, Math.cos(a.face) * 6);
   burst(cuy.p.clone().setY(cuy.y + 0.3), '#a0612e', 20, 5, 0.08);
   const isBest = score > best;
   if (isBest) { best = score; localStorage.setItem('cuy_best', best); }
-  $('overTitle').textContent = a.tia ? '¡LA TÍA TE ATRAPÓ!' : '¡TE ATRAPARON!';
+  $('overTitle').textContent = a.dog ? '¡EL PERRO TE ATRAPÓ!' : a.tia ? '¡LA TÍA TE ATRAPÓ!' : '¡TE ATRAPARON!';
   $('overSub').innerHTML = `Hoy hay cuy al horno 🔥<br><br><b style="font-size:32px">${score}</b> puntos ${isBest ? '· ¡NUEVO RÉCORD! 🏆' : ''}<br>` +
     `Sobreviviste ${fmt(time)} · lechugas: ${eaten} · objetos rotos: ${broken}`;
   setTimeout(() => $('over').classList.remove('hidden'), 1300);
@@ -645,6 +1219,7 @@ function updateHUD() {
   $('time').textContent = '⏱ ' + fmt(time);
   $('best').textContent = 'RÉCORD ' + best;
   $('stam').firstChild.style.width = (cuy.stam * 100) + '%';
+  $('lives').textContent = '❤️'.repeat(Math.max(0, cuy.lives)) + '🖤'.repeat(VIDAS - Math.max(0, cuy.lives));
 }
 
 // =====================================================================
@@ -652,12 +1227,13 @@ function updateHUD() {
 // =====================================================================
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
   if (state === 'play') {
     time += dt;
     score += Math.floor(time) > Math.floor(time - dt) ? 5 : 0;   // 5 puntos por segundo vivo
     updateCuy(dt);
     updateAbuelas(dt);
+    updatePerro(dt);
     updateItems(dt);
     comboT -= dt; if (comboT <= 0 && combo) { combo = 0; $('combo').style.opacity = 0; }
     // comer lechuga
@@ -668,15 +1244,20 @@ function loop(now) {
       placeLettuce();
     }
     if (!tiaCame && time > TIA_AT) { tiaCame = true; spawnAbuela(true); Snd.tia(); msg('¡LLEGÓ LA TÍA! 😱', 2500); }
+    if (perro.state === 'off' && time > PERRO_AT) spawnPerro();
     updateHUD();
   } else if (state === 'over') {
     deadT += dt;
     cuy.vy -= GRAV * dt; cuy.y = Math.max(0, cuy.y + cuy.vy * dt);
     cuy.p.addScaledVector(cuy.v, dt); clampArena(cuy.p, 0.3); cuy.v.multiplyScalar(0.98);
     cuy.g.position.set(cuy.p.x, cuy.y, cuy.p.z); cuy.g.rotation.x += dt * 12; cuy.g.rotation.z += dt * 7;
-    for (const a of abuelas) a.g.arm.rotation.x = Math.sin(deadT * 10) * 0.8;   // festejan
+    for (const a of abuelas) { a.g.arm.rotation.x = -0.5 + Math.sin(deadT * 10) * 0.8; a.mouthT -= dt; a.g.mouth.scale.y = a.mouthT > 0 ? 1 + Math.abs(Math.sin(now * 0.022)) * 3 : 1; }   // festejan
+    updatePerro(dt);
     updateItems(dt);
   }
+  updateComensales(dt);
+  updateWater(dt, now);
+  updateBubbles(dt);
   lettuce.rotation.y += dt * 2; lettuce.position.y = 0.1 + Math.sin(now * 0.004) * 0.08;
   lettuceGlow.material.opacity = 0.35 + Math.sin(now * 0.006) * 0.25;
   updateParts(dt);
@@ -699,7 +1280,7 @@ addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); ca
 reset();
 updateHUD();
 requestAnimationFrame(loop);
-window.__juego = { get state() { return state; }, get score() { return score; }, cuy, abuelas, items, start, get time() { return time; } };
+window.__juego = { get state() { return state; }, get score() { return score; }, cuy, abuelas, items, perro, comensales, start, get time() { return time; }, set time(v) { time = v; } };
 </script>
 </body>
 </html>
