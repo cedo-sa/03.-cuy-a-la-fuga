@@ -12,11 +12,15 @@ Está aprendiendo a programar desde cero.
 
 ## Cómo está organizado `index.html`
 - **AJUSTES DEL JUEGO:** constantes al inicio (velocidades, tiempos, alcance de la escoba). Es lo primero que conviene tocar.
-- **LA COCINA:** el piso, las paredes, las mesas (`addTable`) y los obstáculos sólidos (`addSolid`).
+- **LA COCINA:** el piso, las paredes exteriores, las mesas (`addTable`) y los obstáculos sólidos (`addSolid`).
+- **HABITACIONES:** `ROOMS` (cocina, comedor, patio), `DOORS` (puertas de vaivén), `addWall`, la decoración de cada habitación, `updateDoors` y `updateWalls` (vuelven transparentes las paredes que tapan la cámara).
 - **PERSONAJES:** `makeCuy()` y `makeAbuela()`, hechos con figuras simples de Three.js.
-- **OBJETOS:** `KINDS` define los objetos que se pueden tirar (puntos, si se rompen, cómo se ven).
+- **OBJETOS:** `makeCuyPlato` (cuy chactado servido), `aguayoTex` (manteles típicos, `addTable(..., { aguayo: true })`). `KINDS` define los objetos que se pueden tirar (puntos, si se rompen, cómo se ven).
 - **SONIDO:** sonidos y música generados con Web Audio, sin archivos.
-- **ACTUALIZACIÓN:** `updateCuy`, `updateAbuelas`, `updateItems` y `loop`.
+- **VOZ:** `Voz` usa grabaciones reales de `sonidos/` si están en `sonidos/lista.js`; si no, usa la voz del navegador. `FRASES` tiene todo lo que dicen los personajes.
+- **IA:** `navTo` (pasar por las puertas), `chaseGoal` (roles: abuela 'directo', tía 'emboscada', perro 'olfato'), `freeDir` (rodear obstáculos).
+- **ACTUALIZACIÓN:** `updateCuy`, `updateAbuelas`, `updatePerro`, `updateComensales`, `updateItems` y `loop`.
+- **ESCENA FINAL:** la `comadre` y su `olla` están siempre en la cocina (`updateOlla`, con la fogata prendida). `caught` empieza la escena y `updateCut` la anima por fases: grab → windup (lo hace girar) → fly (lo lanza a la cocina) → catch (la comadre lo recibe) → pluck → drop → cook. `cutCam` mueve la cámara en cada fase. La `tapa` de la olla tiene estados 'pot', 'hand' y 'aside' (`tapaTo`). `poseCuy` gira al cuy sobre su centro, para que no atraviese el piso.
 
 ## Reglas
 - No agregues herramientas de compilación (npm, Vite, etc.) sin preguntar. El juego debe seguir abriéndose con doble clic.

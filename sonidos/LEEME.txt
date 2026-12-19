@@ -1,0 +1,97 @@
+﻿GRABACIONES REALES PARA CUY A LA FUGA
+======================================
+
+1. Graba cada frase con el celular (la app de grabadora sirve). Habla con ganas, como abuelita peruana. :)
+2. Pasa los audios a esta carpeta (sonidos/) con el nombre exacto de la lista de abajo. Sirven .mp3, .m4a, .wav u .ogg.
+3. Abre lista.js con el Bloc de notas y escribe los nombres, por ejemplo:
+      window.SONIDOS = ['ver-1.mp3', 'ver-2.mp3', 'llega-1.mp3'];
+4. Abre el juego. Las frases con grabación usarán tu voz; las demás, la voz de la computadora.
+
+Consejo: graba en un lugar sin ruido y deja medio segundo de silencio al inicio y al final.
+
+LISTA DE FRASES
+
+[ver] - la abuela o la tía cuando ven al cuy
+   ver-1.mp3   ->   ¡Ven acá, cuy!
+   ver-2.mp3   ->   ¡Ya te vi!
+   ver-3.mp3   ->   ¡No te escapas!
+   ver-4.mp3   ->   ¡Al horno vas!
+   ver-5.mp3   ->   ¡Quieto ahí!
+
+[esconde] - cuando el cuy se esconde
+   esconde-1.mp3   ->   ¿Dónde te metiste?
+   esconde-2.mp3   ->   ¡Sal de ahí, cuy!
+   esconde-3.mp3   ->   ¡No te escondas!
+   esconde-4.mp3   ->   ¡Ya te voy a sacar!
+
+[plato] - cuando rompes un plato
+   plato-1.mp3   ->   ¡Mi plato!
+   plato-2.mp3   ->   ¡Ay, mi platito!
+   plato-3.mp3   ->   ¡Cuy malcriado!
+
+[jarra] - cuando rompes una jarra
+   jarra-1.mp3   ->   ¡Mi jarra!
+   jarra-2.mp3   ->   ¡Ay, mi jarrita!
+   jarra-3.mp3   ->   ¡Lo rompiste todo!
+
+[golpe] - cuando le pegan al cuy
+   golpe-1.mp3   ->   ¡Toma!
+   golpe-2.mp3   ->   ¡Ya casi te tengo!
+   golpe-3.mp3   ->   ¡Quieto, cuy!
+
+[falla] - cuando fallan el escobazo
+   falla-1.mp3   ->   ¡Uy, se me escapó!
+   falla-2.mp3   ->   ¡Ay, mi espalda!
+
+[comensal] - los señores de las mesas cuando pasa el cuy
+   comensal-1.mp3   ->   ¡Salud!
+   comensal-2.mp3   ->   ¡Ahí va el cuy!
+   comensal-3.mp3   ->   ¡Corre, cuycito!
+   comensal-4.mp3   ->   ¡Atrápalo, abuelita!
+   comensal-5.mp3   ->   ¡Qué tal cuy!
+
+[susto] - (solo texto)
+   susto-1.mp3   ->   ¡Uyyy!
+   susto-2.mp3   ->   ¡Cuidado!
+   susto-3.mp3   ->   ¡Jajaja!
+
+[chocado] - los señores cuando el cuy los choca
+   chocado-1.mp3   ->   ¡Oye, cuy!
+   chocado-2.mp3   ->   ¡Ay, mi pie!
+   chocado-3.mp3   ->   ¡Casi me tumbas!
+   chocado-4.mp3   ->   ¡Cuidado, pues!
+   chocado-5.mp3   ->   ¡Mi cerveza!
+
+[perro] - los señores cuando el perro los choca
+   perro-1.mp3   ->   ¡Fuera, perro!
+   perro-2.mp3   ->   ¡Ese perro loco!
+   perro-3.mp3   ->   ¡Sale de acá, chusco!
+
+[risa] - (solo texto)
+   risa-1.mp3   ->   ¡Jajaja!
+   risa-2.mp3   ->   ¡Jajajay!
+   risa-3.mp3   ->   ¡Ja, qué tal cuy!
+
+[llega] - 1 = abuela al empezar, 2 = la tía al llegar
+   llega-1.mp3   ->   ¡Ven acá, cuy!
+   llega-2.mp3   ->   ¡Ya llegué! ¿Dónde está ese cuy?
+
+[atrapa] - cuando atrapan al cuy
+   atrapa-1.mp3   ->   ¡Te atrapé!
+   atrapa-2.mp3   ->   ¡Ya eres mío, cuy!
+   atrapa-3.mp3   ->   ¡Ahora sí!
+
+[olla] - la abuela en la escena de la olla
+   olla-1.mp3   ->   ¡A pelar, cuy!
+   olla-2.mp3   ->   ¡A la olla, cuycito!
+   olla-3.mp3   ->   ¡Hoy hay cuy para todos!
+
+[lanza] - la abuela o la tía cuando lanza al cuy a la cocina
+   lanza-1.mp3   ->   ¡Ahí te va, comadre!
+   lanza-2.mp3   ->   ¡Agárralo, comadre!
+   lanza-3.mp3   ->   ¡Vuela, cuy!
+
+[comadre] - la comadre de la olla cuando el cuy se acerca
+   comadre-1.mp3   ->   ¡El agua ya está hirviendo!
+   comadre-2.mp3   ->   ¡Ven, cuycito, ven!
+   comadre-3.mp3   ->   ¡Comadre, tráemelo!

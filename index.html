@@ -24,7 +24,7 @@
   .pop { position: fixed; z-index: 2; pointer-events: none; font-weight: 900; font-size: 22px; text-shadow: 0 2px 0 #000a; transform: translate(-50%, -50%); white-space: nowrap; }
   .screen { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
     background: radial-gradient(circle, #0000 0%, #0009 80%); text-align: center; padding: 20px; transition: opacity .3s; }
-  .screen.hidden { opacity: 0; pointer-events: none; }
+  .screen.hidden, .screen.hidden * { opacity: 0; pointer-events: none !important; }
   .title { font-size: clamp(44px, 11vw, 96px); font-weight: 900; line-height: .95; color: #ffe14d; letter-spacing: 2px;
     text-shadow: 0 6px 0 #c2410c, 0 12px 20px #0008; transform: rotate(-3deg); }
   .sub { font-size: 20px; font-weight: 700; max-width: 520px; text-shadow: 0 2px 0 #0008; }
@@ -41,6 +41,7 @@
     background: #7bd94a55; color: #fff; font: inherit; font-weight: 900; font-size: 14px; display: none; }
   body.touch #jumpBtn, body.touch #runBtn { display: block; }
 </style>
+<script src="sonidos/lista.js"></script>
 <script type="importmap">
   { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
@@ -62,7 +63,7 @@
   <div class="title">CUY<br>A LA FUGA</div>
   <div class="sub">¡Hoy toca cuy al horno! Escapa de la abuela, haz todo el desastre que puedas y come lechugas.</div>
   <button class="big" id="playBtn">¡CORRE!</button>
-  <div class="keys">⬆⬇⬅➡ / WASD mover · ESPACIO saltar · SHIFT correr<br>Escóndete bajo las mesas: tú cabes, la abuela no.<br>Tienes 3 vidas ❤️ · Toma agua del plato 💧 para recuperarte · ¡Cuidado con el perro! 🐶</div>
+  <div class="keys">El cuy siempre corre: ⬆⬇⬅➡ / WASD cambian de dirección · ESPACIO saltar · SHIFT correr<br>Escóndete bajo las mesas: tú cabes, la abuela no. Corre entre la cocina, el comedor y el patio.<br>Tienes 3 vidas ❤️ · Toma agua del plato 💧 para recuperarte · ¡Cuidado con el perro! 🐶</div>
 </div>
 <div id="over" class="screen hidden">
   <div class="title" id="overTitle">¡TE ATRAPARON!</div>
@@ -77,8 +78,8 @@ import * as THREE from 'three';
 //  AJUSTES DEL JUEGO (cambia estos números para probar)
 // =====================================================================
 const AR = 18;                 // mitad del tamaño de la cocina (metros)
-const CUY_SPEED = 5.2;         // velocidad normal del cuy
-const CUY_SPRINT = 8.0;        // velocidad corriendo (gasta energía)
+const CUY_SPEED = 6.2;         // velocidad normal del cuy
+const CUY_SPRINT = 9.6;        // velocidad corriendo (gasta energía)
 const JUMP_V = 7.2, GRAV = 21; // salto y gravedad
 const ABUELA_V0 = 3.4, ABUELA_VMAX = 6.3; // la abuela acelera con el tiempo
 const ABUELA_RAMP = 90;        // segundos hasta su velocidad máxima
@@ -89,6 +90,8 @@ const INVULNERABLE = 2;        // segundos sin recibir daño después de un golp
 const AGUA_RECARGA = 18;       // segundos que tarda en llenarse otra vez el plato de agua
 const PERRO_AT = 20;           // a los cuántos segundos sueltan al perro
 const PERRO_V = 6.0;           // velocidad máxima del perro
+const PARED_H = 2.6;           // altura de las paredes entre habitaciones
+const DOOR_W = 3;              // ancho de las puertas
 
 // =====================================================================
 //  ESCENA, CÁMARA Y LUCES
@@ -210,16 +213,40 @@ for (const [x, z, ry] of [[0, -AR - 0.5, 0], [-AR - 0.5, 0, Math.PI / 2], [AR + 
 // Obstáculos: 'table' = el cuy pasa por debajo; 'solid' y 'chair' = bloquean a todos. top = altura de la superficie.
 const OBST = [];
 const comensales = [];   // la gente sentada a la mesa
-function addTable(x, z, hw, hd, color = '#8b5a2b') {
+// mantel típico andino (aguayo): franjas de colores con rombos
+const aguayoTex = canvasTex(512, 512, (c, w, h) => {
+  const cols = ['#c1121f', '#e63946', '#ff006e', '#fb8500', '#ffd60a', '#2a9d8f', '#3a0ca3', '#06d6a0', '#c1121f'];
+  let y = 0, i = 0;
+  while (y < h) {
+    const bh = i % 3 === 0 ? 46 : 14 + (i * 7) % 18; c.fillStyle = cols[i % cols.length]; c.fillRect(0, y, w, bh);
+    if (bh > 40) {   // franja ancha con rombos
+      for (let x = 0; x < w; x += 46) {
+        c.fillStyle = cols[(i + 3) % cols.length]; c.beginPath(); c.moveTo(x + 23, y + 4); c.lineTo(x + 42, y + bh / 2); c.lineTo(x + 23, y + bh - 4); c.lineTo(x + 4, y + bh / 2); c.fill();
+        c.fillStyle = cols[(i + 5) % cols.length]; c.beginPath(); c.moveTo(x + 23, y + 14); c.lineTo(x + 32, y + bh / 2); c.lineTo(x + 23, y + bh - 14); c.lineTo(x + 14, y + bh / 2); c.fill();
+      }
+    } else for (let x = 0; x < w; x += 10) { c.fillStyle = (x / 10 | 0) % 2 ? cols[(i + 2) % cols.length] : 'rgba(255,255,255,0.25)'; c.fillRect(x, y + bh / 2 - 2, 5, 4); }
+    y += bh; i++;
+  }
+  furStrokes(c, w, h, ['rgba(0,0,0,0.15)', 'rgba(255,255,255,0.15)'], 3000, 4);
+});
+function addTable(x, z, hw, hd, color = '#8b5a2b', opt = {}) {
   const top = 0.95, g = new THREE.Group();
   const board = mesh(new THREE.BoxGeometry(hw * 2, 0.12, hd * 2), color); board.position.y = top - 0.06; g.add(board);
-  const cloth = mesh(new THREE.BoxGeometry(hw * 2 + 0.02, 0.02, hd * 0.9), '#e63946'); cloth.position.y = top + 0.005; g.add(cloth);
+  if (opt.aguayo) {   // mantel típico que cubre la mesa y cuelga por los lados
+    const am = new THREE.MeshStandardMaterial({ map: aguayoTex, roughness: 0.95 });
+    const cloth = mesh(new THREE.BoxGeometry(hw * 2 + 0.12, 0.025, hd * 2 + 0.12), am); cloth.position.y = top + 0.008; g.add(cloth);
+    for (const [px, pz, sx, sz] of [[0, hd + 0.06, hw * 2 + 0.12, 0.02], [0, -hd - 0.06, hw * 2 + 0.12, 0.02], [hw + 0.06, 0, 0.02, hd * 2 + 0.12], [-hw - 0.06, 0, 0.02, hd * 2 + 0.12]]) {
+      const drape = mesh(new THREE.BoxGeometry(sx, 0.28, sz), am); drape.position.set(px, top - 0.13, pz); g.add(drape);
+    }
+  } else { const cloth = mesh(new THREE.BoxGeometry(hw * 2 + 0.02, 0.02, hd * 0.9), '#e63946'); cloth.position.y = top + 0.005; g.add(cloth); }
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const leg = mesh(new THREE.BoxGeometry(0.1, top - 0.12, 0.1), '#5c3a1e');
     leg.position.set(sx * (hw - 0.12), (top - 0.12) / 2, sz * (hd - 0.12)); g.add(leg);
   }
   g.position.set(x, 0, z); scene.add(g);
-  OBST.push({ x, z, hw, hd, top, type: 'table' });
+  const tob = { x, z, hw, hd, top, type: 'table', spots: [], serving: !!opt.serving };
+  OBST.push(tob);
+  if (opt.noChairs) return;
   // sillas alrededor: [desplazamiento a lo largo del borde, dirección hacia afuera x, z]
   const seats = [];
   const perSide = hw >= 1.4 ? 2 : 1;
@@ -240,6 +267,7 @@ function addTable(x, z, hw, hd, color = '#8b5a2b') {
     scene.add(chair);
     if (withDiner) {
       diners++;
+      tob.spots.push([x + nx * (edge - 0.32) + (nz ? along : 0), z + nz * (edge - 0.32) + (nx ? along : 0)]);   // su plato
       const c = makeComensal(); c.position.copy(chair.position); c.rotation.y = face; scene.add(c);
       comensales.push({ g: c, mode: 'idle', t: 1 + Math.random() * 3, talkCool: 2 + Math.random() * 3, mouthT: 0, head: 1.75, voice: { pitch: 0.7 + Math.random() * 0.3, rate: 1.05 } });
     }
@@ -251,18 +279,147 @@ function addSolid(x, z, hw, hd, h, color, deco) {
   if (deco) deco(m);
   OBST.push({ x, z, hw, hd, top: h, type: 'solid' });
 }
-addTable(-7, -5, 1.6, 1.0); addTable(6, -6, 1.6, 1.0, '#a0522d'); addTable(0, 4, 2.0, 1.1);
-addTable(-9, 8, 1.2, 1.2, '#a0522d'); addTable(9, 7, 1.4, 1.0);
-// mesones contra la pared y una cocina a leña
+// =====================================================================
+//  HABITACIONES: cocina (al fondo), comedor (izquierda) y patio (derecha)
+// =====================================================================
+const ROOMS = [
+  { name: 'COCINA',  x0: -AR, x1: AR, z0: -AR, z1: -4 },
+  { name: 'COMEDOR', x0: -AR, x1: 2,  z0: -4,  z1: AR },
+  { name: 'PATIO',   x0: 2,   x1: AR, z0: -4,  z1: AR },
+];
+const roomOf = (x, z) => z < -4 ? 0 : x < 2 ? 1 : 2;
+// cada puerta une dos habitaciones. axis 'z' = pared horizontal (se cruza en dirección z)
+const DOORS = [
+  { a: 0, b: 1, x: -8, z: -4, axis: 'z', label: 'COCINA' },
+  { a: 0, b: 2, x: 8,  z: -4, axis: 'z', label: 'COCINA' },
+  { a: 1, b: 2, x: 2,  z: 7,  axis: 'x', label: 'COMEDOR ⇆ PATIO' },
+];
+// pisos distintos para cada habitación
+const plankTex = canvasTex(256, 256, (c, w, h) => {   // tablones de madera
+  for (let i = 0; i < 8; i++) {
+    const v = 0.85 + Math.random() * 0.25; c.fillStyle = `rgb(${150 * v | 0},${98 * v | 0},${60 * v | 0})`; c.fillRect(0, i * 32, w, 32);
+    c.fillStyle = '#4a2e17'; c.fillRect(0, i * 32, w, 2); c.fillRect((i * 97) % w, i * 32, 2, 32);
+  }
+  furStrokes(c, w, h, ['#6b4423', '#c9a27a'], 1500, 10);
+}, 5);
+const grassTex = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#6fa83a'; c.fillRect(0, 0, w, h); furStrokes(c, w, h, ['#4f8a2a', '#8cc24a', '#5e9a30', '#a8d860'], 7000, 6); }, 6);
+for (const [x0, x1, z0, z1, tex] of [[-AR, 2, -4, AR + 1, plankTex], [2, AR, -4, AR + 1, grassTex]]) {
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+  f.rotation.x = -Math.PI / 2; f.position.set((x0 + x1) / 2, 0.01, (z0 + z1) / 2); f.receiveShadow = true; scene.add(f);
+}
+// paredes de adobe pintado (se vuelven transparentes si tapan la cámara)
+const plasterTex = canvasTex(256, 128, (c, w, h) => {
+  c.fillStyle = '#f1e4c8'; c.fillRect(0, 0, w, h); c.fillStyle = '#c0623a'; c.fillRect(0, h * 0.8, w, h * 0.2);
+  furStrokes(c, w, h, ['#d8c8a8', '#fff8e8'], 900, 3);
+});
+const WALLS = [];
+function addWall(x0, z0, x1, z1) {
+  const horiz = z0 === z1, len = horiz ? x1 - x0 : z1 - z0, T = 0.3;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(horiz ? len : T, PARED_H, horiz ? T : len), new THREE.MeshStandardMaterial({ map: plasterTex, roughness: 0.95, transparent: true }));
+  m.position.set((x0 + x1) / 2, PARED_H / 2, (z0 + z1) / 2); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(horiz ? len + 0.1 : T + 0.12, 0.1, horiz ? T + 0.12 : len + 0.1), new THREE.MeshStandardMaterial({ color: '#8b4a2b', transparent: true }));
+  cap.position.y = PARED_H / 2; m.add(cap);
+  OBST.push({ x: m.position.x, z: m.position.z, hw: horiz ? len / 2 : T / 2, hd: horiz ? T / 2 : len / 2, top: 9, type: 'wall' });
+  WALLS.push({ m, mats: [m.material, cap.material], horiz, x0, x1, z0, z1, op: 1 });
+}
+addWall(-AR, -4, -8 - DOOR_W / 2, -4); addWall(-8 + DOOR_W / 2, -4, 8 - DOOR_W / 2, -4); addWall(8 + DOOR_W / 2, -4, AR, -4);
+addWall(2, -3.85, 2, 7 - DOOR_W / 2); addWall(2, 7 + DOOR_W / 2, 2, AR);
+// marcos y puertas de vaivén (se abren solas cuando alguien pasa)
+const signTex = text => canvasTex(512, 96, (c, w, h) => {
+  c.fillStyle = '#5c3a1e'; c.fillRect(0, 0, w, h); c.strokeStyle = '#ffd166'; c.lineWidth = 6; c.strokeRect(6, 6, w - 12, h - 12);
+  c.fillStyle = '#ffe9b0'; c.font = 'bold 50px Trebuchet MS, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, w / 2, h / 2 + 3);
+});
+const doorObjs = [];
+for (const d of DOORS) {
+  const g = new THREE.Group(); g.position.set(d.x, 0, d.z); if (d.axis === 'x') g.rotation.y = Math.PI / 2; scene.add(g);
+  for (const s of [-1, 1]) { const post = mesh(new THREE.BoxGeometry(0.24, PARED_H + 0.1, 0.42), '#6b4423'); post.position.set(s * (DOOR_W / 2 + 0.06), (PARED_H + 0.1) / 2, 0); g.add(post); }
+  const lintel = mesh(new THREE.BoxGeometry(DOOR_W + 0.6, 0.35, 0.42), '#6b4423'); lintel.position.y = PARED_H - 0.12; g.add(lintel);
+  const leaves = [];
+  for (const s of [-1, 1]) {
+    const hinge = new THREE.Group(); hinge.position.set(s * DOOR_W / 2, 0, 0); g.add(hinge);
+    const pw = DOOR_W / 2 - 0.08;
+    const panel = mesh(new THREE.BoxGeometry(pw, 1.0, 0.06), wood('#b5652d')); panel.position.set(-s * (pw / 2 + 0.03), 1.15, 0); hinge.add(panel);
+    for (const y of [0.85, 1.15, 1.45]) { const slat = mesh(new THREE.BoxGeometry(pw - 0.1, 0.05, 0.08), wood('#7a3f1a')); slat.position.set(-s * (pw / 2 + 0.03), y, 0); hinge.add(slat); }
+    leaves.push({ hinge, s });
+  }
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(d.axis === 'z' ? 1.8 : 2.6, d.axis === 'z' ? 0.34 : 0.5), new THREE.MeshBasicMaterial({ map: signTex(d.label) }));
+  if (d.axis === 'z') { sign.position.set(0, PARED_H - 0.12, 0.215); g.add(sign); }
+  else { sign.position.set(d.x, PARED_H + 0.42, d.z); scene.add(sign); }   // letrero mirando a la cámara
+  // materiales propios para poder volver la puerta transparente si tapa la cámara
+  const mats = [];
+  g.traverse(m => { if (m.material) { m.material = m.material.clone(); m.material.transparent = true; mats.push(m.material); } });
+  doorObjs.push({ d, leaves, ang: 0, vel: 0, target: 0, creakCool: 0, mats, op: 1 });
+}
+function updateDoors(dt) {
+  const actors = [cuy.p, ...abuelas.map(a => a.p)];
+  if (perro.state !== 'off') actors.push(perro.p);
+  for (const o of doorObjs) {
+    const d = o.d; let best = 1.9, side = 0;
+    for (const p of actors) {
+      const along = d.axis === 'z' ? p.x - d.x : p.z - d.z, perp = d.axis === 'z' ? p.z - d.z : p.x - d.x;
+      if (Math.abs(along) < DOOR_W / 2 + 0.3 && Math.abs(perp) < best) { best = Math.abs(perp); side = perp || 0.01; }
+    }
+    const want = side ? 1.4 * Math.sign(side) : 0;
+    if (want && !o.target && o.creakCool <= 0 && Math.hypot(d.x - cuy.p.x, d.z - cuy.p.z) < 12) { Snd.creak(); o.creakCool = 1; }
+    o.target = want;
+    o.creakCool -= dt;
+    o.vel += (o.target - o.ang) * 70 * dt; o.vel *= Math.pow(0.04, dt); o.ang += o.vel * dt;   // resorte: se balancea al cerrarse
+    for (const l of o.leaves) l.hinge.rotation.y = -l.s * o.ang;
+  }
+}
+// paredes transparentes cuando quedan entre la cámara y lo que estamos mirando
+function updateWalls(focus, dt) {
+  for (const w of WALLS) {
+    let hide;
+    if (w.horiz) hide = focus.z < w.z0 && camera.position.z > w.z0 && focus.x > w.x0 - 4 && focus.x < w.x1 + 4;
+    else hide = Math.abs(focus.x - w.x0) < 3.2 && focus.z > w.z0 - 1.5 && focus.z < w.z1 + 1.5;
+    w.op += ((hide ? 0.18 : 1) - w.op) * Math.min(1, dt * 8);
+    for (const m of w.mats) { m.opacity = w.op; m.depthWrite = w.op > 0.9; }
+  }
+  for (const o of doorObjs) {
+    const d = o.d, hide = d.axis === 'z' && focus.z < d.z && camera.position.z > d.z && Math.abs(focus.x - d.x) < 4;
+    o.op += ((hide ? 0.25 : 1) - o.op) * Math.min(1, dt * 8);
+    for (const m of o.mats) { m.opacity = o.op; m.depthWrite = o.op > 0.9; }
+  }
+}
+
+// ---------- COCINA ----------
+addTable(-7, -10, 1.6, 1.0); addTable(6, -10, 1.4, 1.0, '#a0522d');
+addTable(-5.5, -13.6, 0.9, 0.5, '#6b4423', { aguayo: true, noChairs: true, serving: true });   // mesita para despachar, junto a la olla
 addSolid(-10, -AR + 0.6, 5, 0.6, 1.0, '#d9c3a5');
 addSolid(9, -AR + 0.6, 4, 0.6, 1.0, '#d9c3a5');
-addSolid(-AR + 0.6, 0, 0.6, 3, 1.0, '#d9c3a5');
+addSolid(-AR + 0.6, -11, 0.6, 3, 1.0, '#d9c3a5');
 addSolid(0, -AR + 0.9, 1.6, 0.9, 1.1, '#6b6b6b', m => {   // fogón
   const fire = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), new THREE.MeshBasicMaterial({ color: '#ff7b00' }));
   fire.position.set(0, 0.2, 0.92); fire.scale.set(1.4, 0.8, 0.3); m.add(fire);
 });
+// ---------- COMEDOR ----------
+addTable(-11, 2, 1.6, 1.0, '#8b5a2b', { aguayo: true }); addTable(-4, 10.5, 2.0, 1.1, '#a0522d'); addTable(-13, 13, 1.2, 1.2, '#8b5a2b', { aguayo: true }); addTable(-3, 2.5, 1.2, 0.9, '#a0522d');
+// ---------- PATIO ----------
+addTable(11, 9, 1.2, 0.9, '#8b5a2b', { aguayo: true });
+function addMaceta(x, z) {   // maceta con planta
+  addSolid(x, z, 0.32, 0.32, 0.5, '#c2410c', m => {
+    for (let i = 0; i < 6; i++) {
+      const l = mesh(new THREE.SphereGeometry(0.2, 8, 6), i % 2 ? '#3a7d2a' : '#5aa832'); l.scale.set(0.55, 1.5, 0.55);
+      l.position.set(Math.cos(i * 1.1) * 0.12, 0.5 + Math.random() * 0.15, Math.sin(i * 1.1) * 0.12); l.rotation.set(Math.sin(i * 1.1) * 0.5, 0, -Math.cos(i * 1.1) * 0.5); m.add(l);
+    }
+  });
+}
+for (const [x, z] of [[16.5, -2.5], [4, -2.5], [17, 17], [3.6, 16.5], [9.5, 1.5]]) addMaceta(x, z);
+// tendedero con ropa que se mece con el viento
+const ropa = [];
+for (const px of [6, 15]) addSolid(px, 15, 0.08, 0.08, 2.0, '#6b4423');
+{
+  const line = mesh(new THREE.CylinderGeometry(0.012, 0.012, 9, 6), '#eeeeee'); line.rotation.z = Math.PI / 2; line.position.set(10.5, 1.92, 15); scene.add(line);
+  const cols = ['#e63946', '#ffd166', '#2a9d8f', '#f4a261', '#6a4c93'];
+  for (let i = 0; i < 5; i++) {
+    const pv = new THREE.Group(); pv.position.set(7.2 + i * 1.6, 1.92, 15); scene.add(pv);
+    const cloth = mesh(new THREE.PlaneGeometry(i % 2 ? 0.9 : 0.7, i % 2 ? 0.7 : 1.0), cols[i], { side: THREE.DoubleSide }); cloth.position.y = -(i % 2 ? 0.35 : 0.5); pv.add(cloth);
+    ropa.push(pv);
+  }
+}
 // cajas de papas (bajas, se puede saltar encima)
-for (const [x, z] of [[13, -2], [13, -0.6], [-3, 12], [4, 12], [-14, 13]]) addSolid(x, z, 0.6, 0.6, 0.6, '#c8a26b');
+for (const [x, z] of [[-15, -6.5], [15.5, -6.5], [14.5, 1.6], [14.5, 3.0], [-16, 16], [-7, 16.3]]) addSolid(x, z, 0.6, 0.6, 0.6, '#c8a26b');
 
 // =====================================================================
 //  ALTURA DEL SUELO Y CHOQUES
@@ -347,7 +504,9 @@ function makeCuy() {
     for (let t = -1; t <= 1; t++) { const toe = mesh(new THREE.SphereGeometry(0.022, 6, 5), skin); toe.position.set(t * 0.03, -0.01, 0.055 * len); f.add(toe); }
     g.feet.push(f);
   }
-  g.body = body;
+  const mouthO = mesh(new THREE.SphereGeometry(0.05, 12, 8), '#4a1010'); mouthO.scale.set(1.1, 0.01, 0.6); mouthO.position.set(0, 0.272, 0.63); body.add(mouthO);   // boca abierta (al gritar)
+  const tongue = mesh(new THREE.SphereGeometry(0.028, 8, 6), '#e57373'); tongue.scale.set(1, 0.4, 0.8); tongue.position.set(0, -0.35, 0.1); mouthO.add(tongue);
+  g.body = body; g.mouthO = mouthO;
   return g;
 }
 
@@ -449,7 +608,7 @@ function makeAbuela(skirtColor, shawlColor, skinCol = '#a8714a') {
   arm2.add(limb([0, 0, 0], [-0.1, -0.25, 0.02], 0.055, blouse));
   arm2.add(limb([-0.1, -0.25, 0.02], [0.04, -0.38, 0.16], 0.045, skin));
   const hand2 = mesh(new THREE.SphereGeometry(0.05, 10, 8), skin); hand2.position.set(0.05, -0.39, 0.18); arm2.add(hand2);
-  g.arm = arm; g.arm2 = arm2; g.mouth = mouth; g.head = hg;
+  g.arm = arm; g.arm2 = arm2; g.mouth = mouth; g.head = hg; g.broom = broom;
   return g;
 }
 
@@ -574,10 +733,48 @@ function makePerro() {
   return g;
 }
 
+// ---------- LA OLLA DE BARRO (escena final) ----------
+function makeOlla() {
+  const g = new THREE.Group(), flames = [];
+  for (let i = 0; i < 8; i++) { const st = mesh(new THREE.SphereGeometry(0.13, 8, 6), '#7d7468'); st.scale.y = 0.6; st.position.set(Math.cos(i * 0.785) * 0.5, 0.06, Math.sin(i * 0.785) * 0.5); g.add(st); }   // piedras
+  for (let i = 0; i < 3; i++) { const lg = mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.8, 8), '#5c3a1e'); lg.rotation.set(Math.PI / 2, i * 1.05, 0); lg.position.y = 0.08; g.add(lg); }   // leña
+  for (let i = 0; i < 5; i++) {   // llamas
+    const fl = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.45, 8), new THREE.MeshBasicMaterial({ color: i % 2 ? '#ffb703' : '#fb5607' }));
+    fl.position.set(Math.cos(i * 1.26) * 0.15, 0.25, Math.sin(i * 1.26) * 0.15); g.add(fl); flames.push(fl);
+  }
+  const fire = new THREE.PointLight('#ff8a3d', 3, 4); fire.position.y = 0.4; g.add(fire);
+  const pot = lathe([[0, 0], [0.26, 0.02], [0.4, 0.14], [0.47, 0.32], [0.45, 0.5], [0.38, 0.6], [0.4, 0.64], [0.43, 0.66]], '#9c4a1f', 36, { side: THREE.DoubleSide, roughness: 0.85 });
+  pot.position.y = 0.2; g.add(pot);
+  for (const s of [-1, 1]) { const h = mesh(new THREE.TorusGeometry(0.08, 0.025, 6, 12), '#7a3612'); h.position.set(s * 0.47, 0.72, 0); h.rotation.y = Math.PI / 2; g.add(h); }   // asas
+  const broth = mesh(new THREE.CircleGeometry(0.39, 32), '#d9913f', { roughness: 0.2 }); broth.rotation.x = -Math.PI / 2; broth.position.y = 0.76; g.add(broth);
+  g.flames = flames; g.fire = fire; g.brothY = 0.76;
+  return g;
+}
+
 // =====================================================================
 //  OBJETOS QUE SE PUEDEN TIRAR (el caos)
 // =====================================================================
+function makeCuyPlato() {   // cuy chactado: frito, aplanado y doradito, con papas, choclo, lechuga y sarza criolla
+  const m = mesh(new THREE.CylinderGeometry(0.27, 0.2, 0.04, 22), '#fafafa');
+  const rim = mesh(new THREE.TorusGeometry(0.25, 0.012, 6, 22), '#1d4ed8'); rim.rotation.x = Math.PI / 2; rim.position.y = 0.02; m.add(rim);
+  const fried = mat('#9a4a16', { roughness: 0.45 }), crisp = mat('#c26a22', { roughness: 0.4 });
+  const c = new THREE.Group(); c.position.set(-0.03, 0.035, 0); c.rotation.y = 0.3; m.add(c);
+  const b = mesh(new THREE.SphereGeometry(0.1, 14, 10), fried); b.scale.set(1, 0.32, 1.55); c.add(b);
+  const back = mesh(new THREE.SphereGeometry(0.07, 12, 8), crisp); back.scale.set(1, 0.35, 1.6); back.position.y = 0.02; c.add(back);
+  const hd = mesh(new THREE.SphereGeometry(0.055, 12, 8), fried); hd.scale.set(1, 0.6, 1.2); hd.position.set(0, 0.01, 0.17); c.add(hd);
+  for (const s of [-1, 1]) {
+    const e = mesh(new THREE.SphereGeometry(0.018, 6, 5), fried); e.position.set(s * 0.035, 0.03, 0.15); c.add(e);   // orejitas
+    for (const fz of [0.08, -0.09]) { const l = mesh(new THREE.CapsuleGeometry(0.012, 0.06, 3, 6), crisp); l.rotation.z = Math.PI / 2; l.rotation.y = s * (fz > 0 ? -0.5 : 0.5); l.position.set(s * 0.11, 0.005, fz); c.add(l); }   // patitas
+  }
+  for (let i = 0; i < 3; i++) { const p = mesh(new THREE.SphereGeometry(0.045, 10, 8), '#f2c94c'); p.scale.set(1, 0.6, 1); p.position.set(0.15 + (i % 2) * 0.04, 0.035, -0.1 + i * 0.09); m.add(p); }   // papas
+  const leaf = mesh(new THREE.SphereGeometry(0.07, 10, 6), '#5aa832'); leaf.scale.set(1.2, 0.15, 0.8); leaf.position.set(-0.16, 0.03, -0.1); m.add(leaf);   // lechuga
+  for (let i = 0; i < 5; i++) { const o = mesh(new THREE.TorusGeometry(0.018, 0.006, 4, 8), '#b5446e'); o.rotation.x = Math.PI / 2; o.position.set(-0.15 + Math.random() * 0.05, 0.045, -0.12 + Math.random() * 0.06); m.add(o); }   // sarza criolla
+  const ch = mesh(new THREE.CapsuleGeometry(0.03, 0.06, 3, 6), '#ffd23d'); ch.rotation.z = Math.PI / 2; ch.position.set(-0.05, 0.04, -0.19); m.add(ch);   // choclo
+  const aji = mesh(new THREE.SphereGeometry(0.025, 8, 6), '#ff9f1c'); aji.scale.y = 0.4; aji.position.set(0.05, 0.03, 0.18); m.add(aji);   // ají
+  return m;
+}
 const KINDS = {
+  cuyPlato: { pts: 60, r: 0.26, breaks: true, label: '¡CUY AL PISO!', make: makeCuyPlato, h: 0.02 },
   plato:  { pts: 50, r: 0.22, breaks: true,  make: () => { const m = mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.05, 18), '#fafafa'); const rim = mesh(new THREE.TorusGeometry(0.2, 0.012, 6, 20), '#1d4ed8'); rim.rotation.x = Math.PI / 2; rim.position.y = 0.025; m.add(rim); return m; }, h: 0.025 },
   olla:   { pts: 30, r: 0.3,  breaks: false, make: () => { const m = mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.36, 16), '#3a3a3a', { metalness: 0.6, roughness: 0.4 }); const l = mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.04, 16), '#555', { metalness: 0.6 }); l.position.y = 0.2; m.add(l); return m; }, h: 0.18 },
   jarra:  { pts: 40, r: 0.2,  breaks: true,  make: () => mesh(new THREE.CylinderGeometry(0.12, 0.18, 0.42, 12), '#c2410c'), h: 0.21 },
@@ -594,8 +791,15 @@ function setupItems() {
   for (const it of items) scene.remove(it.m);
   items.length = 0;
   for (const o of OBST) {   // cosas encima de mesas y mesones
-    if (o.type === 'chair') continue;
-    const n = o.type === 'table' ? 5 : o.hw > 1 ? 6 : 2;
+    if (o.type === 'chair' || o.type === 'wall' || o.noItems || o.hw < 0.2) continue;
+    if (o.serving) { for (let i = 0; i < 3; i++) addItem('cuyPlato', o.x - 0.58 + i * 0.58, o.z + (i % 2 ? 0.06 : -0.06)); continue; }   // platos listos para despachar
+    if (o.type === 'table') {   // mesas: un plato de cuy para cada comensal y algunas cosas más (sin ollas)
+      for (const [px, pz] of o.spots) addItem('cuyPlato', px, pz);
+      const n = Math.max(1, 3 - o.spots.length);
+      for (let i = 0; i < n; i++) addItem(pick(['cuyPlato', 'plato', 'jarra', 'jarra', 'papa', 'choclo']), o.x + (Math.random() - 0.5) * (o.hw * 2 - 0.6), o.z + (Math.random() - 0.5) * (o.hd * 2 - 0.6));
+      continue;
+    }
+    const n = o.hw > 1 ? 6 : 2;   // mesones de la cocina: aquí sí hay ollas
     for (let i = 0; i < n; i++) {
       const kind = ['plato', 'plato', 'jarra', 'olla', 'papa', 'choclo'][Math.random() * 6 | 0];
       addItem(kind, o.x + (Math.random() - 0.5) * (o.hw * 2 - 0.5), o.z + (Math.random() - 0.5) * (o.hd * 2 - 0.5));
@@ -646,9 +850,10 @@ function placeLettuce() { const p = freeSpot(cuy.p); lettuce.position.set(p.x, 0
 //  PARTÍCULAS
 // =====================================================================
 const parts = [], partGeo = new THREE.BoxGeometry(1, 1, 1);
-function burst(pos, color, n, speed = 4, size = 0.08) {
+const dropGeo = new THREE.SphereGeometry(1, 7, 5);   // gotas redondas (para el agua)
+function burst(pos, color, n, speed = 4, size = 0.08, geo = partGeo) {
   for (let i = 0; i < n; i++) {
-    const m = new THREE.Mesh(partGeo, mat(color)); m.scale.setScalar(size * (0.6 + Math.random()));
+    const m = new THREE.Mesh(geo, mat(color)); m.scale.setScalar(size * (0.6 + Math.random()));
     m.position.copy(pos); scene.add(m);
     parts.push({ m, v: new THREE.Vector3((Math.random() - 0.5) * speed * 2, Math.random() * speed * 1.4, (Math.random() - 0.5) * speed * 2), life: 0.8 + Math.random() * 0.6 });
   }
@@ -720,46 +925,82 @@ const Snd = (() => {
     whine() { if (ac) tone(950, t(), 0.5, 'sine', 0.1, 450); },
     ouch() { if (ac) { tone(1600, t(), 0.25, 'sine', 0.18, 700); tone(1200, t() + 0.05, 0.2, 'triangle', 0.08, 500); } },
     slurp() { if (!ac) return; for (let i = 0; i < 4; i++) tone(300 + i * 90, t() + i * 0.09, 0.08, 'sine', 0.15, 650 + i * 90); },
+    creak() { if (ac) { tone(180, t(), 0.35, 'sawtooth', 0.025, 260); hiss(t(), 0.3, 0.04, 1500); } },
+    laugh(p = 1, dist = 0) {   // "¡ja ja ja!"
+      if (!ac) return; const v = Math.max(0.15, 1 - dist / 14);
+      for (let i = 0; i < 4; i++) { const tt = t() + i * 0.14; tone((200 - i * 12) * p * 1.4, tt, 0.1, 'triangle', 0.09 * v); hiss(tt, 0.08, 0.12 * v, 900 * p); }
+    },
+    clink(dist = 0) { if (ac) { const v = Math.max(0.15, 1 - dist / 14); tone(2600, t(), 0.35, 'sine', 0.08 * v); tone(3350, t() + 0.01, 0.3, 'sine', 0.05 * v); } },
+    yelp(p = 1) { if (ac) { tone(260 * p * 1.6, t(), 0.25, 'triangle', 0.14, 520 * p * 1.6); hiss(t(), 0.15, 0.12, 1200); } },
+    pluck() { if (ac) { tone(700 + Math.random() * 300, t(), 0.06, 'sine', 0.12, 1400); } },
+    splash() { if (ac) { hiss(t(), 0.6, 0.4, 700, 'lowpass'); hiss(t() + 0.05, 0.4, 0.2, 2500); tone(180, t(), 0.25, 'sine', 0.15, 90); } },
+    bubble() { if (ac) { const f = 300 + Math.random() * 300; tone(f, t(), 0.08, 'sine', 0.06, f * 2); } },
+    scream(dur = 2, hi = 1) {   // grito agudo de cuy: "¡cuiiiiii!"
+      if (!ac) return; const t0 = t();
+      const o = ac.createOscillator(), o2 = ac.createOscillator(), lfo = ac.createOscillator(), lg = ac.createGain(), f = ac.createBiquadFilter(), g = ac.createGain();
+      o.type = 'triangle'; o2.type = 'sine';
+      o.frequency.setValueAtTime(1000 * hi, t0); o.frequency.linearRampToValueAtTime(1750 * hi, t0 + 0.15); o.frequency.linearRampToValueAtTime(1450 * hi, t0 + dur);
+      o2.frequency.setValueAtTime(1500 * hi, t0); o2.frequency.linearRampToValueAtTime(2600 * hi, t0 + 0.15); o2.frequency.linearRampToValueAtTime(2150 * hi, t0 + dur);
+      lfo.frequency.value = 13; lg.gain.value = 140 * hi; lfo.connect(lg); lg.connect(o.frequency); lg.connect(o2.frequency);
+      f.type = 'bandpass'; f.frequency.value = 2000; f.Q.value = 0.8;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.2, t0 + 0.05); g.gain.setValueAtTime(0.2, t0 + dur - 0.25); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(f); o2.connect(f); f.connect(g); g.connect(out);
+      for (const x of [o, o2, lfo]) { x.start(t0); x.stop(t0 + dur + 0.05); }
+    },
   };
 })();
 
-// VOZ: los personajes hablan de verdad usando la voz del navegador (en español)
+// VOZ: los personajes hablan. Si grabaste un audio para esa frase (carpeta sonidos/), se usa tu grabación;
+// si no, se usa la voz del navegador, eligiendo la más natural que haya (en Edge: voces "Natural" de Microsoft).
 const Voz = (() => {
   const ok = 'speechSynthesis' in window;
-  let voz = null;
-  const elegir = () => { const vs = speechSynthesis.getVoices(); voz = vs.find(v => /^es[-_](PE|419|MX|US|CO|AR|CL)/i.test(v.lang)) || vs.find(v => v.lang.startsWith('es')) || null; };
+  let voz = null, actual = null;
+  const grabaciones = {};   // texto de la frase -> audio grabado
+  const puntaje = v => (/natural|online|neural/i.test(v.name) ? 10 : 0) +
+    (/^es[-_]PE/i.test(v.lang) ? 4 : /^es[-_](419|MX|US|CO|AR|CL|BO|EC)/i.test(v.lang) ? 3 : /^es/i.test(v.lang) ? 1 : -99) +
+    (/dalia|paloma|camila|elena|helena|sabina|laura|lucia|elvira|female|mujer/i.test(v.name) ? 1 : 0);
+  const elegir = () => { const vs = speechSynthesis.getVoices().filter(v => puntaje(v) > 0).sort((a, b) => puntaje(b) - puntaje(a)); voz = vs[0] || null; };
   if (ok) { elegir(); speechSynthesis.onvoiceschanged = elegir; }
+  const hablando = () => (ok && speechSynthesis.speaking) || (actual && !actual.paused && !actual.ended);
   return {
-    decir(text, { pitch = 1.3, rate = 1.15, prio = false } = {}) {
-      if (!ok || Snd.isMuted()) return;
-      if (speechSynthesis.speaking) { if (!prio) return; speechSynthesis.cancel(); }   // no hablan todos a la vez
+    registrar(text, archivo) { const a = new Audio(); a.preload = 'auto'; a.src = 'sonidos/' + archivo; a.addEventListener('canplaythrough', () => { grabaciones[text] = a; }, { once: true }); },
+    decir(text, { pitch = 1, rate = 1, prio = false } = {}) {
+      if (Snd.isMuted()) return;
+      if (hablando()) { if (!prio) return; this.callar(); }   // no hablan todos a la vez
+      const rec = grabaciones[text];
+      if (rec) {   // grabación real: el tono se ajusta un poquito según el personaje
+        rec.preservesPitch = false; rec.playbackRate = THREE.MathUtils.clamp(0.85 + (pitch - 1) * 0.6, 0.75, 1.3);
+        rec.currentTime = 0; rec.play().catch(() => {}); actual = rec; return;
+      }
+      if (!ok) return;
       const u = new SpeechSynthesisUtterance(text.replace(/[^\p{L}\p{N}\s¡!¿?,.]/gu, ''));
       u.lang = voz ? voz.lang : 'es-ES'; if (voz) u.voice = voz;
-      u.pitch = pitch; u.rate = rate;
+      u.pitch = THREE.MathUtils.clamp(0.9 + (pitch - 1) * 0.5, 0.5, 1.4);   // tonos exagerados = voz de robot; se suavizan
+      u.rate = THREE.MathUtils.clamp(rate, 0.9, 1.15);
       speechSynthesis.speak(u);
     },
-    callar() { if (ok) speechSynthesis.cancel(); },
+    callar() { if (ok) speechSynthesis.cancel(); if (actual) { actual.pause(); actual = null; } },
   };
 })();
 
 // =====================================================================
 //  ESTADO DEL JUEGO
 // =====================================================================
-const cuy = { g: makeCuy(), p: new THREE.Vector3(), v: new THREE.Vector3(), vy: 0, y: 0, face: 0, onGround: true, stam: 1, size: 1, boost: 0, squash: 0, wasUnder: false, r: 0.32, lives: VIDAS, inv: 0 };
+const cuy = { g: makeCuy(), p: new THREE.Vector3(), v: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, -1), vy: 0, y: 0, face: 0, onGround: true, stam: 1, size: 1, boost: 0, squash: 0, wasUnder: false, r: 0.32, lives: VIDAS, inv: 0 };
 scene.add(cuy.g);
 const abuelas = [];
 function spawnAbuela(isTia) {
   const g = makeAbuela(isTia ? '#7b2cbf' : '#d62828', isTia ? '#2a9d8f' : '#6a4c93', isTia ? '#b98257' : '#a8714a');
-  const p = isTia ? new THREE.Vector3(AR - 2, 0, AR - 2) : new THREE.Vector3(0, 0, -AR + 3);
+  const p = isTia ? new THREE.Vector3(AR - 2, 0, AR - 3) : new THREE.Vector3(7, 0, -14);
   g.position.copy(p); scene.add(g);
-  const a = { g, p, face: 0, swing: 0, cool: 0, side: 1, tia: isTia, r: 0.5, hitDone: false, bob: 0,
-    talkCool: 0, mouthT: 0, saw: false, greeted: false, head: 2.25, voice: isTia ? { pitch: 1.7, rate: 1.25 } : { pitch: 1.45, rate: 1.15 } };
+  const a = { g, p, face: 0, swing: 0, cool: 0, side: 1, tia: isTia, r: 0.5, hitDone: false, bob: 0, role: isTia ? 'emboscada' : 'directo',
+    talkCool: 0, mouthT: 0, saw: false, greeted: false, head: 2.25, voice: isTia ? { pitch: 1.25, rate: 1.08 } : { pitch: 1.05, rate: 1.02 } };
   abuelas.push(a);
   return a;
 }
 // el perro: se crea una vez y aparece a los PERRO_AT segundos
 const perro = { g: makePerro(), p: new THREE.Vector3(), v: new THREE.Vector3(), face: 0, state: 'off', t: 0, cool: 0, r: 0.4, side: 1, run: 0,
-  barkT: 0, tripCool: 0, bumping: false, dog: true, talkCool: 0, head: 1.3 };
+  barkT: 0, tripCool: 0, bumping: false, dog: true, talkCool: 0, head: 1.3, role: 'olfato' };
 scene.add(perro.g);
 let state = 'menu', time = 0, score = 0, best = +(localStorage.getItem('cuy_best') || 0), combo = 0, comboT = 0, shake = 0, tiaCame = false, deadT = 0, eaten = 0, broken = 0, wasHidden = false;
 const keys = {};
@@ -770,10 +1011,11 @@ function reset() {
   abuelas.length = 0;
   clearBubbles(); Voz.callar();
   spawnAbuela(false);
-  cuy.p.set(0, 0, 8); cuy.v.set(0, 0, 0); cuy.vy = 0; cuy.y = 0; cuy.stam = 1; cuy.size = 1; cuy.boost = 0; cuy.face = Math.PI;
+  cuy.p.set(-7.5, 0, 6); cuy.v.set(0, 0, 0); cuy.dir.set(0, 0, -1); cuy.vy = 0; cuy.y = 0; cuy.stam = 1; cuy.size = 1; cuy.boost = 0; cuy.face = Math.PI;
   cuy.lives = VIDAS; cuy.inv = 0; cuy.g.visible = true;
-  cuy.g.rotation.set(0, 0, 0);
-  Object.assign(perro, { state: 'off', t: 0, cool: 0, barkT: 0, tripCool: 0, talkCool: 0 });
+  cuy.g.rotation.set(0, 0, 0); cuy.g.scale.setScalar(1);
+  cut = null; overShown = false; tintCuy(0); comadre.face = 0; comadre.g.rotation.set(0, 0, 0); cuy.g.mouthO.scale.y = 0.01; tapaTo('pot'); tapaT = 4;
+  Object.assign(perro, { state: 'off', t: 0, cool: 0, barkT: 0, tripCool: 0, talkCool: 0, lastSeen: null, search: null, lost: 0 });
   perro.v.set(0, 0, 0); perro.g.visible = false; perro.g.body.rotation.set(0, 0, 0);
   WATER.level = 1;
   time = 0; score = 0; combo = 0; comboT = 0; tiaCame = false; deadT = 0; eaten = 0; broken = 0; wasHidden = false;
@@ -837,6 +1079,8 @@ function popText(text, pos, color = '#fff') {
 let msgT = null;
 function msg(text, ms = 2000) { const m = $('msg'); m.textContent = text; m.style.opacity = 1; clearTimeout(msgT); msgT = setTimeout(() => m.style.opacity = 0, ms); }
 function addChaos(pts, pos, label) {
+  // el ruido delata al cuy: los perseguidores cercanos saben dónde está
+  for (const e of [...abuelas, perro]) if (e.p && Math.hypot(e.p.x - cuy.p.x, e.p.z - cuy.p.z) < 15) { e.lastSeen?.set(cuy.p.x, 0, cuy.p.z); e.lost = 0; e.search = null; }
   combo = comboT > 0 ? combo + 1 : 1; comboT = 2.2;
   const mult = Math.min(combo, 8), gain = pts * mult;
   score += gain;
@@ -855,7 +1099,21 @@ const FRASES = {
   falla:    ['¡Uy, se me escapó!', '¡Ay, mi espalda!'],
   comensal: ['¡Salud!', '¡Ahí va el cuy!', '¡Corre, cuycito!', '¡Atrápalo, abuelita!', '¡Qué tal cuy!'],
   susto:    ['¡Uyyy!', '¡Cuidado!', '¡Jajaja!'],
+  chocado:  ['¡Oye, cuy!', '¡Ay, mi pie!', '¡Casi me tumbas!', '¡Cuidado, pues!', '¡Mi cerveza!'],
+  perro:    ['¡Fuera, perro!', '¡Ese perro loco!', '¡Sale de acá, chusco!'],
+  risa:     ['¡Jajaja!', '¡Jajajay!', '¡Ja, qué tal cuy!'],
+  llega:    ['¡Ven acá, cuy!', '¡Ya llegué! ¿Dónde está ese cuy?'],
+  atrapa:   ['¡Te atrapé!', '¡Ya eres mío, cuy!', '¡Ahora sí!'],
+  olla:     ['¡A pelar, cuy!', '¡A la olla, cuycito!', '¡Hoy hay cuy para todos!'],
+  lanza:    ['¡Ahí te va, comadre!', '¡Agárralo, comadre!', '¡Vuela, cuy!'],
+  comadre:  ['¡El agua ya está hirviendo!', '¡Ven, cuycito, ven!', '¡Comadre, tráemelo!'],
 };
+// grabaciones reales: los archivos que pongas en sonidos/lista.js (por ejemplo 'ver-1.mp3' = primera frase de "ver")
+const LISTA_SONIDOS = Array.isArray(window.SONIDOS) ? window.SONIDOS : [];
+for (const [cat, arr] of Object.entries(FRASES)) arr.forEach((txt, i) => {
+  const base = `${cat}-${i + 1}`, f = LISTA_SONIDOS.find(n => n.replace(/\.(mp3|wav|ogg|m4a)$/i, '') === base);
+  if (f) Voz.registrar(txt, f);
+});
 const bubbles = [];
 function say(ent, text, opt = {}) {
   if (!ent || (ent.talkCool > 0 && !opt.force)) return;
@@ -904,8 +1162,11 @@ function hurtCuy(src) {
 function updateCuy(dt) {
   let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + touch.dx;
   let iz = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0) + touch.dy;
-  const il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; }
-  const wantRun = (keys.ShiftLeft || keys.ShiftRight || touch.run) && il > 0.1 && cuy.stam > 0.05;
+  let il = Math.hypot(ix, iz);
+  // el cuy SIEMPRE avanza: las flechas solo cambian hacia dónde va
+  if (il > 0.15) { cuy.dir.set(ix / il, 0, iz / il); }
+  ix = cuy.dir.x; iz = cuy.dir.z; il = 1;
+  const wantRun = (keys.ShiftLeft || keys.ShiftRight || touch.run) && cuy.stam > 0.05;
   cuy.stam = THREE.MathUtils.clamp(cuy.stam + (wantRun ? -0.45 : 0.25) * dt, 0, 1);
   const slow = 1 / (1 + (cuy.size - 1) * 0.35);   // gordito = un poco más lento
   const sp = (wantRun ? CUY_SPRINT : CUY_SPEED) * slow * (cuy.boost > 0 ? 1.35 : 1);
@@ -964,6 +1225,64 @@ function freeDir(e, base) {
   return base;
 }
 
+// --- navegación entre habitaciones: si el objetivo está en otra habitación, primero van a la puerta ---
+function navTo(e, tx, tz) {
+  const r1 = roomOf(e.p.x, e.p.z), r2 = roomOf(tx, tz);
+  if (r1 === r2) return [tx, tz];
+  const d = DOORS.find(o => (o.a === r1 && o.b === r2) || (o.a === r2 && o.b === r1));
+  const H = d.axis === 'z';
+  const side = Math.sign(H ? e.p.z - d.z : e.p.x - d.x) || 1;
+  const along = Math.abs(H ? e.p.x - d.x : e.p.z - d.z);
+  const off = along < DOOR_W / 2 - 0.65 ? -side * 2.0 : side * 1.4;   // primero se alinea con la puerta, luego cruza
+  return H ? [d.x, d.z + off] : [d.x + off, d.z];
+}
+function spotIn(r) {   // un punto libre al azar dentro de una habitación
+  const R = ROOMS[r];
+  for (let t = 0; t < 60; t++) {
+    const x = R.x0 + 1.5 + Math.random() * (R.x1 - R.x0 - 3), z = R.z0 + 1.5 + Math.random() * (R.z1 - R.z0 - 3);
+    if (!OBST.some(o => inside(o, x, z, 0.7))) return [x, z];
+  }
+  return [(R.x0 + R.x1) / 2, (R.z0 + R.z1) / 2];
+}
+// --- cada perseguidor tiene su forma de buscar, para que no vayan todos juntos ---
+//  'directo'   (abuela): va derecho al cuy; si lo pierde, va a donde lo vio por última vez y luego busca.
+//  'emboscada' (tía):    se pone del lado contrario a la abuela para encerrarlo; si no lo ve, busca en OTRA habitación.
+//  'olfato'    (perro):  si está cerca lo persigue; si no, olfatea y recorre las habitaciones.
+function chaseGoal(e, dt) {
+  const dist = Math.hypot(cuy.p.x - e.p.x, cuy.p.z - e.p.z);
+  const same = roomOf(e.p.x, e.p.z) === roomOf(cuy.p.x, cuy.p.z);
+  const sees = (same || dist < 6) && !(cuy.wasUnder && dist > 2.5);
+  if (!e.lastSeen) e.lastSeen = new THREE.Vector3(cuy.p.x, 0, cuy.p.z);
+  if (sees) { e.lastSeen.set(cuy.p.x, 0, cuy.p.z); e.lost = 0; } else e.lost = (e.lost || 0) + dt;
+  e.searchT = (e.searchT || 0) - dt;
+  const search = avoidRoom => {
+    if (!e.search || e.searchT <= 0 || Math.hypot(e.search[0] - e.p.x, e.search[1] - e.p.z) < 1.2) {
+      let r; do r = Math.random() * 3 | 0; while (r === avoidRoom && Math.random() < 0.85);
+      e.search = spotIn(r); e.searchT = 6;
+    }
+    return e.search;
+  };
+  let tx = cuy.p.x, tz = cuy.p.z;
+  if (e.role === 'emboscada') {
+    const ab = abuelas.find(o => o.role === 'directo');
+    if (sees && dist > 2.5) {
+      let ox = cuy.p.x - (ab ? ab.p.x : e.p.x), oz = cuy.p.z - (ab ? ab.p.z : e.p.z); const l = Math.hypot(ox, oz) || 1;
+      tx = cuy.p.x + ox / l * 2.5 + cuy.v.x * 0.8; tz = cuy.p.z + oz / l * 2.5 + cuy.v.z * 0.8;
+      const R = ROOMS[roomOf(cuy.p.x, cuy.p.z)];
+      tx = THREE.MathUtils.clamp(tx, R.x0 + 0.8, R.x1 - 0.8); tz = THREE.MathUtils.clamp(tz, R.z0 + 0.8, R.z1 - 0.8);
+    } else if (!sees) [tx, tz] = search(ab ? roomOf(ab.p.x, ab.p.z) : -1);
+  } else if (e.role === 'olfato') {
+    if (!sees && e.lost > 7) { e.lastSeen.set(cuy.p.x, 0, cuy.p.z); e.lost = 0; e.search = [cuy.p.x, cuy.p.z]; e.searchT = 5; }   // ¡lo olió!
+    if (!(sees || dist < 9)) [tx, tz] = search(-1);
+  } else {
+    if (!sees && e.lost > 5) { e.lastSeen.set(cuy.p.x, 0, cuy.p.z); e.lost = 0; }   // la abuela "presiente" dónde está
+    if (sees) { tx += cuy.v.x * 0.35; tz += cuy.v.z * 0.35; }
+    else if (e.lost < 6 && Math.hypot(e.lastSeen.x - e.p.x, e.lastSeen.z - e.p.z) > 1.5) { tx = e.lastSeen.x; tz = e.lastSeen.z; }
+    else [tx, tz] = search(-1);
+  }
+  return [tx, tz, dist, sees];
+}
+
 function updateAbuelas(dt) {
   const ramp = Math.min(1, time / ABUELA_RAMP);
   // si el cuy se acaba de esconder, la abuela más cercana reclama
@@ -972,14 +1291,14 @@ function updateAbuelas(dt) {
   for (const a of abuelas) {
     a.talkCool -= dt; a.mouthT -= dt;
     const spd = (ABUELA_V0 + (ABUELA_VMAX - ABUELA_V0) * ramp) * (a.tia ? 0.92 : 1);
-    const tx = cuy.p.x + cuy.v.x * 0.35, tz = cuy.p.z + cuy.v.z * 0.35;
-    const base = Math.atan2(tx - a.p.x, tz - a.p.z);
-    const dist = Math.hypot(cuy.p.x - a.p.x, cuy.p.z - a.p.z);
-    // busca una dirección libre (rodea mesas y mesones)
-    const dir = dist > 0.9 ? freeDir(a, base) : base;
+    const [gx, gz, dist, seesC] = chaseGoal(a, dt);
+    const [nx, nz] = navTo(a, gx, gz);
+    const base = Math.atan2(nx - a.p.x, nz - a.p.z);
+    // busca una dirección libre (rodea mesas, mesones y paredes)
+    const dir = Math.hypot(nx - a.p.x, nz - a.p.z) > 0.9 ? freeDir(a, base) : base;
     // ¡te ve! (al empezar y cada vez que sales a la vista cerca de ella)
-    if (!a.greeted && time > 0.8) { a.greeted = true; say(a, a.tia ? '¡Ya llegué! ¿Dónde está ese cuy?' : '¡Ven acá, cuy!', { force: true, prio: true }); }
-    const sees = dist < 7 && !cuy.wasUnder;
+    if (!a.greeted && time > 0.8) { a.greeted = true; say(a, FRASES.llega[a.tia ? 1 : 0], { force: true, prio: true }); }
+    const sees = seesC && dist < 9;
     if (sees && !a.saw && a.greeted) say(a, pick(FRASES.ver));
     a.saw = sees;
     const moving = a.swing <= 0 && dist > 0.8 && time > 1.5;
@@ -992,8 +1311,9 @@ function updateAbuelas(dt) {
     clampArena(a.p, a.r);
     // empuja cosas del piso a su paso
     for (const it of items) if (it.m.position.y < 0.5 && Math.hypot(it.m.position.x - a.p.x, it.m.position.z - a.p.z) < a.r + it.k.r) kick(it, Math.sin(dir), Math.cos(dir), 3, false);
-    // mirar al cuy
-    let d = base - a.face; d = Math.atan2(Math.sin(d), Math.cos(d)); a.face += d * Math.min(1, dt * 8);
+    // mira al cuy si está cerca; si no, hacia donde camina
+    const lookAng = dist < 3 ? Math.atan2(cuy.p.x - a.p.x, cuy.p.z - a.p.z) : dir;
+    let d = lookAng - a.face; d = Math.atan2(Math.sin(d), Math.cos(d)); a.face += d * Math.min(1, dt * 8);
     a.bob += dt * (moving ? spd * 3 : 2);
     // escobazo
     a.cool -= dt;
@@ -1022,7 +1342,7 @@ function kick(it, dx, dz, power, byCuy) {
   it.v.set(dx / l * power + (Math.random() - 0.5) * 1.5, 2 + Math.random() * 2.5, dz / l * power + (Math.random() - 0.5) * 1.5);
   it.w.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 14);
   it.sleep = false; it.fallFrom = it.m.position.y;
-  if (byCuy && !it.scored) { it.scored = true; addChaos(it.k.pts, it.m.position, it.kind.toUpperCase()); }
+  if (byCuy && !it.scored) { it.scored = true; addChaos(it.k.pts, it.m.position, it.k.label || it.kind.toUpperCase()); }
   if (it.kind === 'olla') Snd.clang(); else if (byCuy) Snd.thud();
 }
 function updateItems(dt) {
@@ -1039,6 +1359,7 @@ function updateItems(dt) {
     p.addScaledVector(it.v, dt);
     it.m.rotation.x += it.w.x * dt; it.m.rotation.y += it.w.y * dt; it.m.rotation.z += it.w.z * dt;
     clampArena(p, it.k.r);
+    for (const o of OBST) if (o.type === 'wall') pushOut(p, it.k.r, o);
     const gh = groundAt(p.x, p.z, p.y);
     if (p.y < gh + it.k.h) {
       const impact = -it.v.y, fell = it.fallFrom - p.y;
@@ -1064,7 +1385,7 @@ function updateItems(dt) {
 
 // ---------- EL PERRO TORPE ----------
 function spawnPerro() {
-  perro.p.set(-AR + 2, 0, AR - 2); perro.v.set(0, 0, 0); perro.state = 'chase'; perro.g.visible = true;
+  perro.p.set(-AR + 2, 0, AR - 4); perro.v.set(0, 0, 0); perro.state = 'chase'; perro.g.visible = true;
   Snd.bark(); msg('¡SOLTARON AL PERRO! 🐶', 2500); say(perro, '¡GUAU GUAU!', { force: true, voice: false });
 }
 function tripPerro(text) {   // se tropieza y queda patas arriba un ratito
@@ -1078,9 +1399,12 @@ function updatePerro(dt) {
   const dist = Math.hypot(cuy.p.x - d.p.x, cuy.p.z - d.p.z);
   const spdNow = Math.hypot(d.v.x, d.v.z);
   if (d.state === 'chase') {
-    const base = Math.atan2(cuy.p.x - d.p.x, cuy.p.z - d.p.z);
-    const dir = dist > 0.8 ? freeDir(d, base) : base;
-    const spd = PERRO_V * (cuy.wasUnder && dist < 3 ? 0.25 : 1);
+    const [gx, gz, , seesD] = chaseGoal(d, dt);
+    const [nx, nz] = navTo(d, gx, gz);
+    const base = Math.atan2(nx - d.p.x, nz - d.p.z);
+    const dir = Math.hypot(nx - d.p.x, nz - d.p.z) > 0.8 ? freeDir(d, base) : base;
+    const sniffing = !seesD && dist >= 9;   // olfateando: va más despacio
+    const spd = PERRO_V * (cuy.wasUnder && dist < 3 ? 0.25 : sniffing ? 0.55 : 1);
     const wx = Math.sin(dir) * spd, wz = Math.cos(dir) * spd;
     // torpe: si gira muy brusco corriendo, se tropieza
     if (spdNow > 3.5 && d.tripCool <= 0) {
@@ -1139,26 +1463,60 @@ function updatePerro(dt) {
 }
 
 // ---------- LOS COMENSALES ----------
+const DUR = { drink: 2, laugh: 1.6, toast: 1.5, stretch: 2.2, look: 2.5, wave: 1.6 };
 function updateComensales(dt) {
+  const hs = Math.hypot(cuy.v.x, cuy.v.z);
   for (const c of comensales) {
-    c.talkCool -= dt; c.t -= dt; c.mouthT -= dt;
+    c.talkCool -= dt; c.t -= dt; c.mouthT -= dt; c.bumpCool = (c.bumpCool || 0) - dt;
     const g = c.g, dx = cuy.p.x - g.position.x, dz = cuy.p.z - g.position.z, dist = Math.hypot(dx, dz);
-    if (state === 'play' && dist < 2.2 && c.mode !== 'cheer' && c.talkCool <= 0) { c.mode = 'cheer'; c.t = 1.6; say(c, pick(FRASES.comensal), { cool: 7 }); }
-    if (c.t <= 0) {
-      if (c.mode === 'idle' && Math.random() < 0.6) { c.mode = 'drink'; c.t = 2; }
-      else { c.mode = 'idle'; c.t = 2 + Math.random() * 4; }
+    // ¡lo chocaron! (el cuy corriendo o el perro)
+    const dogHit = perro.state === 'chase' && Math.hypot(perro.p.x - g.position.x, perro.p.z - g.position.z) < 0.85 && Math.hypot(perro.v.x, perro.v.z) > 2;
+    if (state === 'play' && c.bumpCool <= 0 && ((dist < 0.8 && hs > 2 && cuy.y < 1.3) || dogHit)) {
+      c.mode = 'scared'; c.t = 1.4; c.bumpCool = 2.5; c.vy = 3.4;
+      Snd.yelp(c.voice.pitch); shake = Math.max(shake, 0.15);
+      say(c, pick(dogHit ? FRASES.perro : FRASES.chocado), { force: true, cool: 3 });
+      if (!dogHit) addChaos(20, g.position.clone().setY(1.6), '¡SUSTO!');
+      for (const it of items) if (it.sleep && it.m.position.y > 0.8 && Math.hypot(it.m.position.x - g.position.x, it.m.position.z - g.position.z) < 1.6 && Math.random() < 0.5)
+        kick(it, it.m.position.x - g.position.x, it.m.position.z - g.position.z, 1.5, false);   // del salto se le cae algo de la mesa
     }
-    let ta = 0, tb = 0, tilt = 0;
-    if (c.mode === 'drink') { const k = Math.sin(THREE.MathUtils.clamp((2 - c.t) / 2, 0, 1) * Math.PI); tb = -1.25 * k; tilt = -0.3 * k; }   // sube la botella y toma
-    if (c.mode === 'cheer') { ta = -2 + Math.sin(time * 14) * 0.3; tb = -2 + Math.sin(time * 14 + 1) * 0.3; }   // levanta los brazos
+    if (state === 'play' && dist < 2.2 && c.mode === 'idle' && c.talkCool <= 0) { c.mode = 'cheer'; c.t = 1.6; say(c, pick(FRASES.comensal), { cool: 7 }); }
+    // cosas que hacen de vez en cuando
+    if (c.t <= 0) {
+      if (c.mode !== 'idle') { c.mode = 'idle'; c.t = 1.5 + Math.random() * 3.5; }
+      else {
+        const r = Math.random();
+        c.mode = r < 0.3 ? 'drink' : r < 0.47 ? 'laugh' : r < 0.62 ? 'toast' : r < 0.75 ? 'stretch' : r < 0.9 ? 'look' : 'wave';
+        c.t = DUR[c.mode]; c.lookDir = (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.6);
+        if (c.mode === 'laugh') { Snd.laugh(c.voice.pitch, dist); if (Math.random() < 0.35) say(c, pick(FRASES.risa), { voice: false, cool: 3 }); }
+        if (c.mode === 'toast') { setTimeout(() => Snd.clink(dist), 600); if (Math.random() < 0.4) say(c, '¡Salud!', { cool: 4, voice: dist < 8 }); }
+      }
+    }
+    const k = c.mode in DUR ? Math.sin(THREE.MathUtils.clamp(1 - c.t / DUR[c.mode], 0, 1) * Math.PI) : 0;   // 0 → 1 → 0
+    let ta = 0, tb = 0, tilt = 0, look = null, roll = 0;
+    switch (c.mode) {
+      case 'drink': tb = -1.25 * k; tilt = -0.3 * k; break;                                      // sube la botella y toma
+      case 'cheer': ta = -2 + Math.sin(time * 14) * 0.3; tb = -2 + Math.sin(time * 14 + 1) * 0.3; break;   // levanta los brazos
+      case 'laugh': tilt = -0.35 * k; roll = Math.sin(time * 30) * 0.06 * k; ta = -0.5 * k; break;  // se ríe y se sacude
+      case 'toast': tb = -2.3 * k; tilt = -0.15 * k; break;                                      // brinda con la botella en alto
+      case 'stretch': ta = tb = -2.7 * k; tilt = -0.3 * k; break;                                 // se estira
+      case 'look': look = c.lookDir * k; break;                                                   // voltea a ver
+      case 'wave': ta = -2.4 + Math.sin(time * 12) * 0.45; break;                                 // saluda
+      case 'scared': ta = -2.3 + Math.sin(time * 25) * 0.5; tb = -2.3 + Math.sin(time * 25 + 2) * 0.5; look = Math.sin(time * 14) * 0.9; roll = Math.sin(time * 20) * 0.08; break;
+    }
     g.armA.rotation.x += (ta - g.armA.rotation.x) * Math.min(1, dt * 8);
     g.armB.rotation.x += (tb - g.armB.rotation.x) * Math.min(1, dt * 8);
     // mira al cuy si está cerca
-    let look = 0;
-    if (dist < 6) { look = Math.atan2(dx, dz) - g.rotation.y; look = THREE.MathUtils.clamp(Math.atan2(Math.sin(look), Math.cos(look)), -1.1, 1.1); }
-    g.head.rotation.y += (look - g.head.rotation.y) * Math.min(1, dt * 5);
+    if (look === null) {
+      look = 0;
+      if (dist < 6) { look = Math.atan2(dx, dz) - g.rotation.y; look = THREE.MathUtils.clamp(Math.atan2(Math.sin(look), Math.cos(look)), -1.1, 1.1); }
+    }
+    g.head.rotation.y += (look - g.head.rotation.y) * Math.min(1, dt * 6);
     g.head.rotation.x += (tilt - g.head.rotation.x) * Math.min(1, dt * 5);
-    g.mouth.scale.y = c.mouthT > 0 ? 1 + Math.abs(Math.sin(time * 22)) * 3 : 1;
+    g.rotation.z += (roll - g.rotation.z) * Math.min(1, dt * 12);
+    // salto del susto
+    if (c.vy || c.jy) { c.vy -= GRAV * dt; c.jy = (c.jy || 0) + c.vy * dt; if (c.jy <= 0) { c.jy = 0; c.vy = c.vy < -3 ? -c.vy * 0.3 : 0; } }
+    g.position.y = c.jy || 0;
+    g.mouth.scale.y = c.mouthT > 0 || c.mode === 'laugh' || c.mode === 'scared' ? 1 + Math.abs(Math.sin(time * 22)) * 3 : 1;
   }
 }
 
@@ -1183,22 +1541,239 @@ function updateWater(dt, now) {
   }
 }
 
+// ---------- ESCENA FINAL: el que atrapa al cuy lo LANZA a la cocina, la comadre lo recibe, lo pela y lo mete a la olla ----------
+let cut = null, overShown = false;
+const steam = [];
+const _o = new THREE.Vector3();
+function poseCuy(cx, cy, cz, rx, ry, rz, s = cuy.size) {   // coloca al cuy girando sobre su centro (así nunca atraviesa el piso)
+  const g = cuy.g; g.rotation.set(rx, ry, rz); g.scale.setScalar(s);
+  _o.set(0, 0.28 * s, 0).applyEuler(g.rotation);
+  g.position.set(cx - _o.x, cy - _o.y, cz - _o.z);
+}
+const PELADO = new THREE.Color('#ffb8a8'), BLANCO = new THREE.Color('#ffffff');
+function tintCuy(k) {   // el pelaje se va poniendo rosadito (¡pelado!)
+  cuy.g.traverse(m => { if (m.material && (m.material.map === cuyFur || m.material.map === cuyHeadFur)) m.material.color.lerpColors(BLANCO, PELADO, k); });
+}
+function addSteam(x, y, z, spread = 0.4) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false }));
+  m.position.set(x + (Math.random() - 0.5) * spread, y, z + (Math.random() - 0.5) * spread); scene.add(m); steam.push({ m, life: 2 });
+}
+// la olla de la comadre: siempre en la cocina, con la fogata prendida y echando vapor
+const OLLA_POS = new THREE.Vector3(-3, 0, -12.4), OLLA_S = 1.3;
+const olla = makeOlla(); olla.scale.setScalar(OLLA_S); olla.position.copy(OLLA_POS); scene.add(olla);
+const BROTH_Y = olla.brothY * OLLA_S;
+OBST.push({ x: OLLA_POS.x, z: OLLA_POS.z, hw: 0.7, hd: 0.7, top: 3, type: 'solid', noItems: true });
+// la comadre: cocina detrás de la olla y es la que recibe al cuy
+const comadre = { g: makeAbuela('#f77f00', '#264653', '#9a6a45'), p: new THREE.Vector3(OLLA_POS.x, 0, OLLA_POS.z - 1.2), face: 0,
+  talkCool: 3, mouthT: 0, head: 2.25, voice: { pitch: 1.18, rate: 1.05 }, bob: 0, r: 0.5 };
+comadre.g.position.copy(comadre.p); scene.add(comadre.g);
+comadre.g.broom.visible = false;   // la comadre no usa escoba: usa la tapa de la olla
+const RIM_Y = (0.2 + 0.66) * OLLA_S;
+const tapa = new THREE.Group();
+{
+  tapa.add(lathe([[0, 0.075], [0.2, 0.062], [0.38, 0.03], [0.45, 0]], '#8a3f18', 32, { side: THREE.DoubleSide, roughness: 0.85 }));
+  const knob = mesh(new THREE.SphereGeometry(0.065, 10, 8), '#6e2f10'); knob.scale.y = 0.7; knob.position.y = 0.1; tapa.add(knob);
+  const ring = mesh(new THREE.TorusGeometry(0.3, 0.012, 4, 24), '#6e2f10'); ring.rotation.x = Math.PI / 2; ring.position.y = 0.045; tapa.add(ring);
+}
+let tapaState = '', tapaT = 5;
+function tapaTo(st) {   // 'pot' = puesta en la olla, 'hand' = en la mano de la comadre, 'aside' = apoyada a un lado
+  tapaState = st;
+  if (st === 'hand') { comadre.g.arm.add(tapa); tapa.position.set(0, -0.3, 0.5); tapa.rotation.set(-Math.PI / 2, 0, 0); tapa.scale.setScalar(1.05); return; }
+  scene.add(tapa); tapa.scale.setScalar(OLLA_S);
+  if (st === 'pot') { tapa.position.set(OLLA_POS.x, RIM_Y, OLLA_POS.z); tapa.rotation.set(0, 0, 0); }
+  else { tapa.position.set(OLLA_POS.x + 0.95, 0.5, OLLA_POS.z - 0.3); tapa.rotation.set(0, 0, 1.25); }
+}
+tapaTo('pot');
+OBST.push({ x: comadre.p.x, z: comadre.p.z, hw: 0.45, hd: 0.45, top: 3, type: 'solid', noItems: true });
+function updateOlla(dt) {
+  const tt = performance.now() / 1000;
+  olla.flames.forEach((f, i) => { f.scale.set(1, 0.7 + Math.abs(Math.sin(tt * 9 + i * 2)) * 0.6, 1); });
+  olla.fire.intensity = 2.5 + Math.sin(performance.now() * 0.013) * 0.8;
+  const cooking = cut && cut.phase === 'cook';
+  if (Math.random() < dt * (cooking ? 16 : tapaState === 'pot' ? 1.2 : 4)) addSteam(OLLA_POS.x, tapaState === 'pot' ? RIM_Y + 0.15 : BROTH_Y + 0.1, OLLA_POS.z, tapaState === 'pot' ? 0.9 : 0.6);
+  if (cooking && Math.random() < dt * 7) { Snd.bubble(); burst(new THREE.Vector3(OLLA_POS.x + (Math.random() - 0.5) * 0.6, BROTH_Y + 0.02, OLLA_POS.z + (Math.random() - 0.5) * 0.6), '#f4c27a', 1, 0.8, 0.05); }
+  for (let i = steam.length - 1; i >= 0; i--) {
+    const s = steam[i]; s.life -= dt; s.m.position.y += dt * 0.7; s.m.position.x += Math.sin(time * 2 + i) * dt * 0.1;
+    s.m.scale.setScalar(1 + (2 - s.life) * 1.3); s.m.material.opacity = Math.max(0, s.life / 2 * 0.35);
+    if (s.life <= 0) { scene.remove(s.m); s.m.material.dispose(); steam.splice(i, 1); }
+  }
+  // la comadre: remueve la olla y le habla al cuy si se acerca (fuera de la escena final)
+  const k = comadre;
+  k.talkCool -= dt; k.mouthT -= dt;
+  if (!cut) {
+    const dist = Math.hypot(cuy.p.x - k.p.x, cuy.p.z - k.p.z);
+    let want = 0;
+    if (state === 'play' && dist < 6) { want = Math.atan2(cuy.p.x - k.p.x, cuy.p.z - k.p.z); if (k.talkCool <= 0) say(k, pick(FRASES.comadre), { cool: 6 }); }
+    let d = want - k.face; d = Math.atan2(Math.sin(d), Math.cos(d)); k.face += d * Math.min(1, dt * 4);
+    tapaT -= dt;
+    if (tapaState === 'pot' && tapaT <= 0) { tapaTo('hand'); tapaT = 2.6; Snd.clang(); for (let i = 0; i < 8; i++) addSteam(OLLA_POS.x, BROTH_Y + 0.15, OLLA_POS.z, 0.7); }
+    else if (tapaState === 'hand' && tapaT <= 0) { tapaTo('pot'); tapaT = 5 + Math.random() * 5; Snd.clang(); }
+    if (tapaState === 'hand') { k.g.arm.rotation.x = -1.5 + Math.sin(time * 7) * 0.35; k.g.arm.rotation.z = Math.sin(time * 7) * 0.2; }   // abanica el vapor con la tapa
+    else { k.g.arm.rotation.x += (-0.35 - k.g.arm.rotation.x) * Math.min(1, dt * 5); k.g.arm.rotation.z = 0; }
+    k.g.arm2.rotation.x = -0.4 + Math.sin(time * 3 + 1) * 0.1;
+    k.g.position.set(k.p.x, 0, k.p.z); k.g.rotation.set(0, k.face, 0);
+  }
+  k.g.mouth.scale.y = k.mouthT > 0 ? 1 + Math.abs(Math.sin(time * 22)) * 3 : 1;
+}
+// dónde sostiene al cuy cada personaje
+function holdPoint(e, out) {
+  if (e.dog) return out.set(e.p.x + Math.sin(e.face) * 0.78, 0.66, e.p.z + Math.cos(e.face) * 0.78);   // en el hocico
+  return out.set(e.p.x + Math.sin(e.face) * 0.55, e === comadre ? 1.38 : 1.1, e.p.z + Math.cos(e.face) * 0.55);
+}
+const _h = new THREE.Vector3();
+function faceToward(e, x, z, rate, dt) { let d = Math.atan2(x - e.p.x, z - e.p.z) - e.face; d = Math.atan2(Math.sin(d), Math.cos(d)); e.face += d * Math.min(1, dt * rate); }
+function updateCut(dt) {
+  const C = cut; if (!C) return;
+  C.t += dt;
+  const screaming = C.phase === 'windup' || C.phase === 'fly' || (C.phase === 'cook' && C.t < 1.6) || C.phase === 'catch';
+  cuy.g.mouthO.scale.y = screaming ? 1.25 + Math.sin(time * 30) * 0.3 : Math.max(0.01, cuy.g.mouthO.scale.y * 0.8);
+  cuy.g.mouthO.scale.x = screaming ? 1.9 : 1.1; cuy.g.mouthO.scale.z = screaming ? 0.9 : 0.6;
+  const a = C.a, k = comadre;
+  // las demás festejan
+  for (const o of abuelas) if (o !== a) { o.g.arm.rotation.x = -0.5 + Math.sin(deadT * 10) * 0.8; o.mouthT -= dt; o.g.mouth.scale.y = o.mouthT > 0 ? 1 + Math.abs(Math.sin(time * 22)) * 3 : 1; }
+  if (C.phase === 'grab') {   // lo agarra
+    faceToward(a, C.from.x, C.from.z, 10, dt);
+    const q = Math.min(1, C.t / 0.45), e = q * q * (3 - 2 * q);
+    holdPoint(a, _h); C.c.lerpVectors(C.from, _h, e);
+    poseCuy(C.c.x, C.c.y, C.c.z, e * Math.PI * 1.5, a.face, 0, 0.9);
+    if (!a.dog) a.g.arm.rotation.x += (-1.5 - a.g.arm.rotation.x) * Math.min(1, dt * 12);
+    if (q >= 1) { C.phase = 'windup'; C.t = 0; C.baseFace = a.face; Snd.scream(3.2, 1); }
+  } else if (C.phase === 'windup') {   // lo hace girar con fuerza... ¡y lo lanza!
+    if (a.dog) {   // el perro lo sacude con el hocico
+      a.face = C.baseFace + Math.sin(C.t * 28) * 0.7;
+      holdPoint(a, C.c);
+      poseCuy(C.c.x, C.c.y, C.c.z, Math.PI * 1.5 + Math.sin(C.t * 28) * 0.6, a.face, Math.sin(C.t * 31) * 0.5, 0.9);
+    } else {       // la abuela da vueltas como lanzadora de martillo
+      a.face += dt * (5 + C.t * 16);
+      C.c.set(a.p.x + Math.sin(a.face) * 1.0, 1.3 + C.t * 0.3, a.p.z + Math.cos(a.face) * 1.0);
+      poseCuy(C.c.x, C.c.y, C.c.z, Math.PI * 1.5, a.face, Math.PI / 2 + Math.sin(C.t * 20) * 0.3, 0.9);
+      a.g.arm.rotation.x = -1.6; a.g.arm2.rotation.x = -1.2;
+      cuy.g.feet.forEach((f, i) => { f.position.y = 0.05 + Math.sin(time * 30 + i * 1.7) * 0.06; });
+    }
+    if (!C.said && C.t > 0.2) { C.said = true; say(a, a.dog ? '¡GUAU GUAU!' : pick(FRASES.lanza), { force: true, prio: true, voice: !a.dog }); }
+    if (C.t > 1.15) {   // ¡suelta!
+      const dx = k.p.x - C.c.x, dz = k.p.z - C.c.z, l = Math.hypot(dx, dz) || 1;
+      C.to = new THREE.Vector3(k.p.x - dx / l * 0.65, 1.38, k.p.z - dz / l * 0.65);   // las manos de la comadre
+      C.T = THREE.MathUtils.clamp(l / 11, 0.9, 1.7);
+      C.v = new THREE.Vector3((C.to.x - C.c.x) / C.T, (C.to.y - C.c.y + 0.5 * GRAV * C.T * C.T) / C.T, (C.to.z - C.c.z) / C.T);
+      C.phase = 'fly'; C.t = 0; C.rx = Math.PI * 1.5; C.rz = 0;
+      shake = 0.6; Snd.swoosh(); Snd.thud();
+      if (a.dog) { a.state = 'happy'; a.t = 99; }
+      burst(C.c.clone(), '#a5622d', 6, 3, 0.06);
+    }
+  } else if (C.phase === 'fly') {   // vuela por la casa gritando
+    C.v.y -= GRAV * dt; C.c.addScaledVector(C.v, dt);
+    C.rx += dt * 15; C.rz += dt * 8;
+    poseCuy(C.c.x, C.c.y, C.c.z, C.rx, Math.atan2(C.v.x, C.v.z), C.rz, 0.9);
+    cuy.g.feet.forEach((f, i) => { f.position.y = 0.05 + Math.sin(time * 34 + i * 1.7) * 0.07; });
+    if (Math.random() < dt * 10) burst(C.c.clone(), pick(['#a5622d', '#f3ead9']), 1, 1, 0.05);   // pelitos en el aire
+    if (!a.dog) a.g.arm.rotation.x *= 0.9;
+    // la comadre lo espera con los brazos arriba
+    faceToward(k, C.c.x, C.c.z, 8, dt);
+    k.g.arm.rotation.x += (-2.3 - k.g.arm.rotation.x) * Math.min(1, dt * 8); k.g.arm2.rotation.x += (-2.3 - k.g.arm2.rotation.x) * Math.min(1, dt * 8);
+    if (tapaState !== 'aside') { tapaTo('aside'); Snd.clang(); k.g.arm.rotation.z = 0; }
+    if (!C.said2 && C.t > 0.25) { C.said2 = true; say(k, '¡Dale, comadre, dale!', { force: true, prio: false }); }
+    if (C.t >= C.T) {
+      C.phase = 'catch'; C.t = 0; C.c.copy(C.to);
+      Snd.thud(); Snd.squeak(); shake = 0.35; burst(C.c.clone(), '#f3ead9', 10, 3, 0.07);
+      say(k, '¡La tengo!', { force: true, prio: true });
+    }
+  } else if (C.phase === 'catch') {   // lo recibe (y casi se cae para atrás)
+    const q = Math.min(1, C.t / 0.5);
+    k.face += Math.atan2(Math.sin(-k.face), Math.cos(-k.face)) * Math.min(1, dt * 8);   // gira hacia la olla
+    holdPoint(k, _h); C.c.lerp(_h, Math.min(1, dt * 12));
+    poseCuy(C.c.x, C.c.y, C.c.z, Math.PI * 1.5, k.face, 0, 0.85);
+    k.g.rotation.x = -Math.sin(q * Math.PI) * 0.25;
+    k.g.arm.rotation.x += (-1.5 - k.g.arm.rotation.x) * Math.min(1, dt * 10); k.g.arm2.rotation.x += (-1.0 - k.g.arm2.rotation.x) * Math.min(1, dt * 10);
+    if (q >= 1) { C.phase = 'pluck'; C.t = 0; k.g.rotation.x = 0; say(k, FRASES.olla[0], { force: true, prio: true }); }
+  } else if (C.phase === 'pluck') {   // lo sacude y le vuelan los pelos (¡caricatura!)
+    k.face *= 0.85;
+    holdPoint(k, _h); const sh = Math.sin(time * 25) * 0.1;
+    C.c.set(_h.x + sh, _h.y + Math.abs(Math.sin(time * 25)) * 0.03, _h.z);
+    poseCuy(C.c.x, C.c.y, C.c.z, Math.PI * 1.5 + Math.sin(time * 25) * 0.15, 0, Math.sin(time * 18) * 0.25, 0.85);
+    cuy.g.feet.forEach((f, i) => { f.position.y = 0.05 + Math.sin(time * 26 + i * 1.7) * 0.06; });
+    k.g.arm.rotation.x = -1.5; k.g.arm2.rotation.x = -1.3 + Math.sin(time * 25) * 0.5;
+    C.tuft = (C.tuft || 0) - dt;
+    if (C.tuft <= 0) { C.tuft = 0.11; Snd.pluck(); if (Math.random() < 0.3) Snd.squeak(); burst(C.c.clone(), pick(['#a5622d', '#f3ead9', '#6b3a17']), 3, 2.5, 0.07); }
+    tintCuy(Math.min(1, C.t / 2));
+    if (C.t > 2.2) { C.phase = 'drop'; C.t = 0; C.from = C.c.clone(); say(k, FRASES.olla[1], { force: true, prio: true }); }
+  } else if (C.phase === 'drop') {   // ¡a la olla!
+    const q = Math.min(1, C.t / 0.55), ty = BROTH_Y + 0.02;
+    C.c.set(THREE.MathUtils.lerp(C.from.x, OLLA_POS.x, q), THREE.MathUtils.lerp(C.from.y, ty, q) + Math.sin(q * Math.PI) * 0.5, THREE.MathUtils.lerp(C.from.z, OLLA_POS.z, q));
+    poseCuy(C.c.x, C.c.y, C.c.z, THREE.MathUtils.lerp(Math.PI * 1.5, Math.PI * 2, q), q * Math.PI * 2, 0, THREE.MathUtils.lerp(0.85, 0.55, q));
+    k.g.arm.rotation.x += (-0.9 - k.g.arm.rotation.x) * Math.min(1, dt * 8); k.g.arm2.rotation.x *= 0.9;
+    if (q >= 1) {
+      C.phase = 'cook'; C.t = 0; Snd.splash(); Snd.scream(1.6, 1.3); shake = 0.35;   // ¡CUIIII! (está caliente)
+      for (let i = 0; i < 3; i++) burst(new THREE.Vector3(OLLA_POS.x, ty + 0.1, OLLA_POS.z), pick(['#e0a050', '#f4c27a']), 8, 3, 0.055, dropGeo);
+    }
+  } else if (C.phase === 'cook') {
+    const hot = C.t < 1.6;   // ¡quema! grita, se sacude y salpica
+    if (hot) {
+      const j = Math.abs(Math.sin(C.t * 13)) * 0.16 * (1 - C.t / 1.6);
+      poseCuy(OLLA_POS.x + Math.sin(C.t * 37) * 0.05, BROTH_Y + 0.03 + j, OLLA_POS.z + Math.cos(C.t * 31) * 0.04, Math.sin(C.t * 29) * 0.25, 0.68 + Math.sin(C.t * 23) * 0.5, Math.sin(C.t * 41) * 0.45, 0.55);
+      cuy.g.feet.forEach((f, i) => { f.position.y = 0.05 + Math.sin(time * 40 + i * 1.7) * 0.08; });
+      C.spl = (C.spl || 0) - dt;
+      if (C.spl <= 0) {   // salpica agua hirviendo para todos lados
+        C.spl = 0.07;
+        const sp = new THREE.Vector3(OLLA_POS.x + (Math.random() - 0.5) * 0.5, BROTH_Y + 0.08, OLLA_POS.z + (Math.random() - 0.5) * 0.5);
+        burst(sp, pick(['#f0b860', '#ffe9b8', '#ffffff', '#d9913f']), 5, 4.5, 0.045, dropGeo);
+        if (Math.random() < 0.4) addSteam(OLLA_POS.x, BROTH_Y + 0.2, OLLA_POS.z, 0.8);
+        if (Math.random() < 0.25) Snd.bubble();
+      }
+      k.g.rotation.x = -0.15; k.g.arm.rotation.x += (-2.2 - k.g.arm.rotation.x) * Math.min(1, dt * 10); k.g.arm2.rotation.x += (-2.2 - k.g.arm2.rotation.x) * Math.min(1, dt * 10);   // se cubre de las salpicaduras
+      if (!C.said3 && C.t > 0.2) { C.said3 = true; say(k, '¡Uy, cómo salpica!', { force: true, prio: false }); }
+    } else {
+      poseCuy(OLLA_POS.x, BROTH_Y + 0.01 + Math.sin(time * 3) * 0.02, OLLA_POS.z, 0, Math.sin(time * 1.3) * 0.6, 0, 0.55);
+      k.g.rotation.x = 0;
+      if (tapaState === 'aside') { tapaTo('hand'); }                                              // agarra la tapa...
+      if (tapaState === 'hand') { k.g.arm.rotation.x += (-1.2 - k.g.arm.rotation.x) * Math.min(1, dt * 8); k.g.arm2.rotation.x *= 0.9;
+        if (C.t > 2.0) { tapaTo('pot'); Snd.clang(); shake = 0.15; say(k, '¡Y tapadito!', { force: true, prio: true }); } }   // ...¡y lo tapa!
+      if (tapaState === 'pot') {   // la tapa tiembla: el cuy sigue reclamando ahí adentro
+        const r = Math.max(0, 1 - (C.t - 2.0) / 2.5);
+        tapa.position.y = RIM_Y + Math.abs(Math.sin(C.t * 26)) * 0.06 * r; tapa.rotation.z = Math.sin(C.t * 21) * 0.08 * r; tapa.rotation.x = Math.cos(C.t * 17) * 0.06 * r;
+        if (Math.random() < dt * 8 * r) addSteam(OLLA_POS.x, RIM_Y + 0.1, OLLA_POS.z, 0.9);
+        if (Math.random() < dt * 2.5 * r) Snd.squeak();
+        k.g.arm.rotation.x += (-0.4 - k.g.arm.rotation.x) * Math.min(1, dt * 5);
+        if (C.t > 2.6 && !C.said4) { C.said4 = true; say(k, FRASES.olla[2], { force: true, prio: true }); }
+      }
+    }
+    k.face *= 0.9;
+  }
+  if (C.phase !== 'catch' && C.phase !== 'cook') k.g.rotation.x = 0;
+  k.g.position.set(k.p.x, 0, k.p.z); k.g.rotation.y = k.face;
+  if (!a.dog) { a.g.position.set(a.p.x, 0, a.p.z); a.g.rotation.y = a.face; a.mouthT -= dt; a.g.mouth.scale.y = a.mouthT > 0 ? 1 + Math.abs(Math.sin(time * 22)) * 3 : 1; }
+}
+// cámara de la escena final
+const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
+function cutCam() {
+  const C = cut;
+  if (C.phase === 'grab' || C.phase === 'windup') { const e = C.a; return [_cp.set(e.p.x + 0.9, 2.5, e.p.z + 3.4), _cl.set(e.p.x, 0.9, e.p.z), 4]; }
+  if (C.phase === 'fly') {   // sigue al cuy de cerca, desde atrás
+    const h = Math.hypot(C.v.x, C.v.z) || 1;
+    return [_cp.set(C.c.x - C.v.x / h * 2.7 + 0.5, C.c.y + 1.0, C.c.z - C.v.z / h * 2.7), _cl.copy(C.c), 10];
+  }
+  if (C.phase === 'cook' && C.t < 1.6) return [_cp.set(OLLA_POS.x + 1.1, 2.05, OLLA_POS.z + 1.35), _cl.set(OLLA_POS.x, BROTH_Y + 0.05, OLLA_POS.z), 5];   // primer plano del cuy gritando
+  const fx = (comadre.p.x + OLLA_POS.x) / 2, fz = (comadre.p.z + OLLA_POS.z) / 2;
+  return [_cp.set(fx + 2.4, 2.8, fz + 2.5), _cl.set(fx, 1.05, fz), 4];   // de costado, para ver a la comadre y la olla
+}
 function caught(a) {
-  state = 'over'; deadT = 0; cuy.g.visible = true; cuy.inv = 0;
-  if (perro.state !== 'off') { perro.state = 'happy'; perro.t = 99; perro.g.body.rotation.z = 0; }
-  say(a, a.dog ? '¡GUAU GUAU!' : '¡Te atrapé!', { force: true, prio: true, voice: !a.dog });
+  state = 'over'; deadT = 0; cuy.g.visible = true; cuy.inv = 0; overShown = false;
+  if (perro.state !== 'off' && perro !== a) { perro.state = 'happy'; perro.t = 99; perro.g.body.rotation.z = 0; }
+  if (a.dog) { a.state = 'held'; a.g.body.rotation.z = 0; }
+  say(a, a.dog ? '¡GUAU!' : pick(FRASES.atrapa), { force: true, prio: true, voice: !a.dog });
   Snd.caught(); Snd.setMusic(false); shake = 0.8;
-  cuy.vy = 9; cuy.v.set(Math.sin(a.face) * 6, 0, Math.cos(a.face) * 6);
+  const c = new THREE.Vector3(cuy.p.x, cuy.y + 0.28, cuy.p.z);
+  cut = { a, phase: 'grab', t: 0, c, from: c.clone(), baseFace: a.face };
   burst(cuy.p.clone().setY(cuy.y + 0.3), '#a0612e', 20, 5, 0.08);
   const isBest = score > best;
   if (isBest) { best = score; localStorage.setItem('cuy_best', best); }
   $('overTitle').textContent = a.dog ? '¡EL PERRO TE ATRAPÓ!' : a.tia ? '¡LA TÍA TE ATRAPÓ!' : '¡TE ATRAPARON!';
-  $('overSub').innerHTML = `Hoy hay cuy al horno 🔥<br><br><b style="font-size:32px">${score}</b> puntos ${isBest ? '· ¡NUEVO RÉCORD! 🏆' : ''}<br>` +
+  $('overSub').innerHTML = `¡Terminaste en la olla! 🍲<br><br><b style="font-size:32px">${score}</b> puntos ${isBest ? '· ¡NUEVO RÉCORD! 🏆' : ''}<br>` +
     `Sobreviviste ${fmt(time)} · lechugas: ${eaten} · objetos rotos: ${broken}`;
-  setTimeout(() => $('over').classList.remove('hidden'), 1300);
 }
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+const _f = new THREE.Vector3();
 // cámara que sigue al cuy desde atrás y arriba
 const camPos = new THREE.Vector3(0, 9, 18), camLook = new THREE.Vector3();
 function updateCamera(dt, menu) {
@@ -1206,9 +1781,15 @@ function updateCamera(dt, menu) {
     const a = performance.now() * 0.0001;
     camera.position.set(Math.sin(a) * 22, 13, Math.cos(a) * 22); camera.lookAt(0, 0, 0); return;
   }
-  const want = new THREE.Vector3(cuy.p.x * 0.85, 8.5 + cuy.y * 0.5, cuy.p.z + 9.5);
-  camPos.lerp(want, Math.min(1, dt * 4));
-  camLook.lerp(new THREE.Vector3(cuy.p.x, cuy.y, cuy.p.z - 1), Math.min(1, dt * 6));
+  if (state === 'over' && cut) {   // escena final: cámara de cerca
+    const [want, look, rate] = cutCam();
+    camPos.lerp(want, Math.min(1, dt * rate)); camLook.lerp(look, Math.min(1, dt * rate));
+    camPos.x = THREE.MathUtils.clamp(camPos.x, -AR + 0.4, AR - 0.4); camPos.z = Math.max(camPos.z, -AR + 0.4); camPos.y = Math.max(camPos.y, 0.6);
+  } else {
+    const want = new THREE.Vector3(cuy.p.x * 0.85, 8.5 + cuy.y * 0.5, cuy.p.z + 9.5);
+    camPos.lerp(want, Math.min(1, dt * 4));
+    camLook.lerp(new THREE.Vector3(cuy.p.x, cuy.y, cuy.p.z - 1), Math.min(1, dt * 6));
+  }
   camera.position.copy(camPos);
   if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake = Math.max(0, shake - dt * 1.8); }
   camera.lookAt(camLook);
@@ -1247,14 +1828,15 @@ function loop(now) {
     if (perro.state === 'off' && time > PERRO_AT) spawnPerro();
     updateHUD();
   } else if (state === 'over') {
-    deadT += dt;
-    cuy.vy -= GRAV * dt; cuy.y = Math.max(0, cuy.y + cuy.vy * dt);
-    cuy.p.addScaledVector(cuy.v, dt); clampArena(cuy.p, 0.3); cuy.v.multiplyScalar(0.98);
-    cuy.g.position.set(cuy.p.x, cuy.y, cuy.p.z); cuy.g.rotation.x += dt * 12; cuy.g.rotation.z += dt * 7;
-    for (const a of abuelas) { a.g.arm.rotation.x = -0.5 + Math.sin(deadT * 10) * 0.8; a.mouthT -= dt; a.g.mouth.scale.y = a.mouthT > 0 ? 1 + Math.abs(Math.sin(now * 0.022)) * 3 : 1; }   // festejan
+    deadT += dt; time += dt;
+    updateCut(dt);
     updatePerro(dt);
     updateItems(dt);
+    if (!overShown && (deadT > 16 || (cut && cut.phase === 'cook' && cut.t > 3.8))) { overShown = true; $('over').classList.remove('hidden'); }
   }
+  updateDoors(dt);
+  updateOlla(dt);
+  ropa.forEach((p, i) => { p.rotation.x = Math.sin(now * 0.0021 + i * 1.3) * 0.25; p.rotation.z = Math.sin(now * 0.0013 + i) * 0.08; });
   updateComensales(dt);
   updateWater(dt, now);
   updateBubbles(dt);
@@ -1262,6 +1844,7 @@ function loop(now) {
   lettuceGlow.material.opacity = 0.35 + Math.sin(now * 0.006) * 0.25;
   updateParts(dt);
   updateCamera(dt, state === 'menu');
+  updateWalls(state === 'over' && cut ? cutCam()[1] : state === 'menu' ? _f.set(0, 0, -30) : cuy.p, dt);
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
@@ -1280,7 +1863,7 @@ addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); ca
 reset();
 updateHUD();
 requestAnimationFrame(loop);
-window.__juego = { get state() { return state; }, get score() { return score; }, cuy, abuelas, items, perro, comensales, start, get time() { return time; }, set time(v) { time = v; } };
+window.__juego = { get cut() { return cut; }, caught, get state() { return state; }, get score() { return score; }, cuy, abuelas, items, perro, comensales, start, get time() { return time; }, set time(v) { time = v; } };
 </script>
 </body>
 </html>
